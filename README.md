@@ -29,6 +29,56 @@ source install/setup.bash
 ros2 launch ri_course_project simulation.launch.py
 ```
 
-Three robots are spawned in a basic world at the poses defined in
-`launch/simulation.launch.py`. The robot model is the TurtleBot3 Burger
-provided by `turtlebot3_gazebo`.
+Three robots are spawned at the poses defined in `launch/simulation.launch.py`.
+The TurtleBot3 Burger model is provided by `turtlebot3_gazebo`.
+
+## Reproducible random maps
+
+The launch file generates a bounded world with randomly placed obstacles.
+Generated worlds are saved under `~/.ros/ri_course_project/maps/`. Reuse the
+same seed and obstacle count to reproduce the same map:
+
+```bash
+ros2 launch ri_course_project simulation.launch.py seed:=42 obstacle_count:=18
+```
+
+Change `seed` to generate a different layout. Obstacles are kept clear of the
+three initial robot positions and do not overlap one another.
+
+## Robot movement
+
+By default, the three robots continuously drive in circles. Disable this
+behavior when launching with `drive_in_circles:=false`. To start the circle
+driver separately:
+
+```bash
+ros2 run ri_course_project circle_driver
+```
+
+The driver publishes `geometry_msgs/msg/Twist` commands to
+`/robot_1/cmd_vel`, `/robot_2/cmd_vel`, and `/robot_3/cmd_vel`. Its speed
+parameters can be overridden with ROS parameters:
+
+```bash
+ros2 run ri_course_project circle_driver --ros-args \
+  -p linear_speed:=0.15 -p angular_speed:=0.4
+```
+
+The launch file creates a model SDF for each robot so its DiffDrive plugin
+listens on a unique Gazebo topic (`/model/robot_N/cmd_vel`) instead of the
+upstream model's shared `/cmd_vel`. To inspect the ROS publisher and Gazebo
+subscriber:
+
+```bash
+ros2 topic info /robot_1/cmd_vel --verbose
+gz topic -i -t /model/robot_1/cmd_vel
+```
+
+To publish a one-off circle command to a single robot, first disable the
+automatic driver and then publish a velocity command:
+
+```bash
+ros2 launch ri_course_project simulation.launch.py drive_in_circles:=false
+ros2 topic pub -r 10 /robot_1/cmd_vel geometry_msgs/msg/Twist \
+  "{linear: {x: 0.15}, angular: {z: 0.4}}"
+```

@@ -31,4 +31,9 @@ setup(
     maintainer_email='jules@todo.todo',
     description='RI Course Project: multi-robot simulation for collaborative SLAM',
     license='MIT',
+    entry_points={
+        'console_scripts': [
+            'circle_driver = ri_course_project.circle_driver:main',
+        ],
+    },
 )
