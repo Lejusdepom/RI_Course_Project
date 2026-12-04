@@ -112,8 +112,16 @@ def generate_world(seed: int, obstacle_count: int = 18) -> str:
         ('gz-sim-physics-system', 'gz::sim::systems::Physics'),
         ('gz-sim-user-commands-system', 'gz::sim::systems::UserCommands'),
         ('gz-sim-scene-broadcaster-system', 'gz::sim::systems::SceneBroadcaster'),
+        ('gz-sim-sensors-system', 'gz::sim::systems::Sensors'),
     ):
-        ET.SubElement(world, 'plugin', {'filename': filename, 'name': name})
+        plugin = ET.SubElement(world, 'plugin', {'filename': filename, 'name': name})
+        if name == 'gz::sim::systems::Sensors':
+            ET.SubElement(plugin, 'render_engine').text = 'ogre2'
+    ET.SubElement(
+        world,
+        'plugin',
+        {'filename': 'gz-sim-imu-system', 'name': 'gz::sim::systems::Imu'},
+    )
 
     light = ET.SubElement(world, 'light', {'name': 'sun', 'type': 'directional'})
     ET.SubElement(light, 'cast_shadows').text = 'true'

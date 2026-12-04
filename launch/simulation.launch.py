@@ -15,7 +15,7 @@ from launch.conditions import IfCondition
 from launch_ros.actions import Node
 
 from ri_course_project.random_map import SPAWN_POSES, generate_world
-from ri_course_project.robot_model import set_robot_cmd_vel_topic
+from ri_course_project.robot_model import configure_robot_model, sensor_frame_poses
 
 
 def launch_setup(context, *args, **kwargs):
@@ -34,6 +34,8 @@ def launch_setup(context, *args, **kwargs):
     source_robot_model = Path(
         models, 'turtlebot3_burger', 'model.sdf'
     )
+    model_sdf = source_robot_model.read_text(encoding='utf-8')
+    sensor_poses = sensor_frame_poses(model_sdf)
     robot_models_directory = Path.home() / '.ros' / 'ri_course_project' / 'models'
     robot_models_directory.mkdir(parents=True, exist_ok=True)
 
@@ -46,6 +48,7 @@ def launch_setup(context, *args, **kwargs):
 
     robots = []
     bridges = []
+    static_transforms = []
     for name, (x, y) in zip(
         ('robot_1', 'robot_2', 'robot_3'),
         SPAWN_POSES,
@@ -53,8 +56,8 @@ def launch_setup(context, *args, **kwargs):
     ):
         robot_model = robot_models_directory / f'{name}.sdf'
         robot_model.write_text(
-            set_robot_cmd_vel_topic(
-                source_robot_model.read_text(encoding='utf-8'),
+            configure_robot_model(
+                model_sdf,
                 name,
             ),
             encoding='utf-8',
@@ -78,16 +81,54 @@ def launch_setup(context, *args, **kwargs):
             Node(
                 package='ros_gz_bridge',
                 executable='parameter_bridge',
-                name=f'{name}_cmd_vel_bridge',
+                name=f'{name}_bridge',
                 arguments=[
-                    f'/model/{name}/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist'
+                    f'/model/{name}/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist',
+                    f'/model/{name}/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
+                    f'/model/{name}/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
+                    f'/model/{name}/imu@sensor_msgs/msg/Imu[gz.msgs.IMU',
                 ],
                 remappings=[
-                    (f'/model/{name}/cmd_vel', f'/{name}/cmd_vel')
+                    (f'/model/{name}/cmd_vel', f'/{name}/cmd_vel'),
+                    (f'/model/{name}/scan', f'/{name}/scan'),
+                    (f'/model/{name}/odom', f'/{name}/odom'),
+                    (f'/model/{name}/imu', f'/{name}/imu'),
                 ],
                 output='screen',
             )
         )
+        for frame_name, pose in sensor_poses.items():
+            x_sensor, y_sensor, z_sensor, roll, pitch, yaw = pose
+            static_transforms.append(
+                Node(
+                    package='tf2_ros',
+                    executable='static_transform_publisher',
+                    name=f'{name}_{frame_name}_transform',
+                    arguments=[
+                        '--x', str(x_sensor), '--y', str(y_sensor),
+                        '--z', str(z_sensor), '--roll', str(roll),
+                        '--pitch', str(pitch), '--yaw', str(yaw),
+                        '--frame-id', f'{name}/base_footprint',
+                        '--child-frame-id', f'{name}/{frame_name}',
+                    ],
+                    output='screen',
+                )
+            )
+
+    tf_bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name='tf_bridge',
+        arguments=['/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V'],
+        output='screen',
+    )
+    clock_bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name='clock_bridge',
+        arguments=['/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock'],
+        output='screen',
+    )
 
     circle_driver = Node(
         package='ri_course_project',
@@ -108,6 +149,9 @@ def launch_setup(context, *args, **kwargs):
         gazebo,
         *robots,
         *bridges,
+        *static_transforms,
+        tf_bridge,
+        clock_bridge,
         circle_driver,
     ]
 

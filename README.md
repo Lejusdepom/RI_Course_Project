@@ -82,3 +82,40 @@ ros2 launch ri_course_project simulation.launch.py drive_in_circles:=false
 ros2 topic pub -r 10 /robot_1/cmd_vel geometry_msgs/msg/Twist \
   "{linear: {x: 0.15}, angular: {z: 0.4}}"
 ```
+
+## Sensor and state topics
+
+Each robot exposes its lidar scan, IMU, and odometry to ROS:
+
+- `/robot_N/scan` (`sensor_msgs/msg/LaserScan`)
+- `/robot_N/imu` (`sensor_msgs/msg/Imu`)
+- `/robot_N/odom` (`nav_msgs/msg/Odometry`)
+- `/tf` (`tf2_msgs/msg/TFMessage`), with robot-specific odometry frame names
+- `/clock` (`rosgraph_msgs/msg/Clock`)
+
+Check the topics and message rates after launching:
+
+```bash
+ros2 topic list
+ros2 topic hz /robot_1/scan
+ros2 topic echo --once /robot_1/odom
+ros2 topic echo --once /clock
+```
+
+The launch file also publishes the fixed transforms from each robot's
+`base_footprint` to its `base_scan` and `imu_link`, using the sensor poses
+from the Gazebo SDF. Together with the bridged odometry transform, this
+connects each scan to its robot's odometry frame.
+
+To visualize robot 1's scan in RViz, stop any temporary `lidar_view` static
+transform publisher, run `rviz2 --ros-args -p use_sim_time:=true`, set
+**Fixed Frame** to `robot_1/odom`, and add a **LaserScan** display with topic
+`/robot_1/scan`. Other ROS nodes using simulation time should also set
+`use_sim_time:=true`. This does not yet provide a robot model or a SLAM map
+in RViz.
+
+Check the full transform chain with:
+
+```bash
+ros2 run tf2_ros tf2_echo robot_1/odom robot_1/base_scan
+```
