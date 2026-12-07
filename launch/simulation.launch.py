@@ -14,7 +14,8 @@ from launch.substitutions import LaunchConfiguration
 from launch.conditions import IfCondition
 from launch_ros.actions import Node
 
-from ri_course_project.random_map import SPAWN_POSES, generate_world
+from ri_course_project.random_map import SPAWN_POSES
+from ri_course_project.map_generator.creat_map import generate_world
 from ri_course_project.robot_model import configure_robot_model, sensor_frame_poses
 
 
@@ -28,7 +29,7 @@ def launch_setup(context, *args, **kwargs):
     map_directory = Path.home() / '.ros' / 'ri_course_project' / 'maps'
     map_directory.mkdir(parents=True, exist_ok=True)
     world = map_directory / f'collaborative_slam_seed_{seed}.sdf'
-    world.write_text(generate_world(seed, obstacle_count), encoding='utf-8')
+    world.write_text(generate_world("test", seed=seed), encoding='utf-8') #dd
 
     models = os.path.join(turtlebot_share, 'models')
     source_robot_model = Path(
@@ -44,6 +45,7 @@ def launch_setup(context, *args, **kwargs):
             os.path.join(ros_gz_share, 'launch', 'gz_sim.launch.py')
         ),
         launch_arguments={'gz_args': f'-r -v 3 {world}'}.items(),
+        #launch_arguments={'gz_args': f'-r -v 3 --render-engine ogre {world}'}.items(), #mac
     )
 
     robots = []
