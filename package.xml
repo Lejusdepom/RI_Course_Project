@@ -26,6 +26,9 @@
   <exec_depend>python3-opencv</exec_depend>
   <exec_depend>python3-pil</exec_depend>
   <exec_depend>python3-matplotlib</exec_depend>
+  <exec_depend>slam_toolbox</exec_depend>
+  <exec_depend>lifecycle_msgs</exec_depend>
+  <exec_depend>rviz2</exec_depend>
 
   <test_depend>python3-pytest</test_depend>
 
