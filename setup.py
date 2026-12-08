@@ -24,6 +24,10 @@ setup(
             os.path.join('share', package_name, 'worlds'),
             glob('worlds/*.sdf'),
         ),
+        (
+            os.path.join('share', package_name, 'config'),
+            glob('config/*'),
+        ),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -34,6 +38,8 @@ setup(
     entry_points={
         'console_scripts': [
             'circle_driver = ri_course_project.circle_driver:main',
+            'frontier_explorer = ri_course_project.frontier_explorer:main',
+            'odom_to_tf = ri_course_project.odom_to_tf:main',
         ],
     },
 )
