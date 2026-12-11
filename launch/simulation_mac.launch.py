@@ -247,7 +247,7 @@ def generate_launch_description():
         DeclareLaunchArgument('drive_in_circles', default_value='false'),
         DeclareLaunchArgument('exploration', default_value='true'),
         DeclareLaunchArgument('rviz', default_value='true'),
-        DeclareLaunchArgument('gui', default_value='false'),
+        DeclareLaunchArgument('gui', default_value='true'),
         DeclareLaunchArgument('render_engine', default_value='ogre'),
         DeclareLaunchArgument(
             'custom_robot_path', default_value='custom_robot',
