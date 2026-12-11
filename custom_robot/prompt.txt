@@ -1,0 +1,303 @@
+# Task: Create a standalone TurtleBot3-compatible robot for Apple Silicon
+
+## 1. Objective
+
+Create a new, standalone mobile robot that is functionally equivalent to the TurtleBot3 Burger currently used in this repository.
+
+The new robot must be designed as a future drop-in replacement for the existing TurtleBot3, while remaining compatible with my Apple Silicon virtual machine and its limited graphics capabilities.
+
+**Do not integrate the robot into the existing simulation yet. Only create and independently test the new robot.**
+
+## 2. System environment
+
+My development environment is:
+
+- Apple MacBook with M3 Pro
+- UTM/QEMU virtual machine
+- Ubuntu 24.04 ARM64
+- ROS 2 Jazzy
+- Gazebo Harmonic (Gazebo Sim 8)
+- Mesa 25.2.8
+- VirGL graphics driver
+- OpenGL 2.1 through hardware-accelerated rendering
+- OpenGL 4.5 through llvmpipe software rendering
+
+OGRE 1 works in this environment. OGRE 2 does not.
+
+## 3. Existing problem
+
+The current TurtleBot3 Burger has a GPU-based LiDAR sensor.
+
+When using OGRE 1, the simulation starts, but the LiDAR produces identical distance measurements of approximately 0.12 metres. Consequently, SLAM Toolbox cannot produce a useful occupancy grid, and the frontier exploration algorithm fails to find exploration targets.
+
+OGRE 2 crashes during Mesa/Gallium/EGL initialization with a segmentation fault.
+
+The following approaches have already been attempted unsuccessfully:
+
+- OGRE 2 with hardware rendering
+- OGRE 2 with software rendering
+- OGRE 2 with llvmpipe explicitly enabled
+- OGRE 2 with DRI3 disabled
+- OGRE 2 with headless rendering
+- OGRE 1 for the GUI and OGRE 2 for the simulation server
+
+Do not rely on any of these approaches as the solution.
+
+The new robot must work without OGRE 2 and without requiring OpenGL 3.3 or higher.
+
+## 4. Inspect the existing repository
+
+Before implementing anything, inspect the existing project architecture and the installed TurtleBot3 model.
+
+Pay particular attention to:
+
+- `simulation.launch.py`
+- `robot_model.py`
+- `frontier_explorer.py`
+- The existing TurtleBot3 Burger `model.sdf`
+- ROS–Gazebo bridge configurations
+- Sensor configurations
+- TF frame conventions
+- Robot naming and namespaces
+- Odometry and velocity control
+
+Determine the exact interfaces and physical specifications that the existing system expects.
+
+Treat the current repository as the source of truth for compatibility.
+
+Do not modify these files.
+
+## 5. Robot requirements
+
+Create a differential-drive mobile robot that matches the existing TurtleBot3 Burger as closely as possible in terms of:
+
+### Physical properties
+
+- Dimensions
+- Mass
+- Inertia
+- Wheel radius
+- Wheel separation
+- Collision geometry
+- Ground clearance
+- Sensor placement
+- Maximum linear velocity
+- Maximum angular velocity
+- Acceleration and movement characteristics
+
+Use simple geometric shapes instead of complex visual meshes where possible.
+
+Visual appearance is secondary. Functional equivalence is the priority.
+
+### Motion and control
+
+The robot must support:
+
+- Differential-drive movement
+- Forward and backward movement
+- Rotation in place
+- Combined linear and angular velocity
+- Velocity commands using the same interfaces as the existing TurtleBot3
+- Odometry
+- Dynamic TF transformations
+
+Reuse existing Gazebo systems and plugins wherever possible.
+
+### LiDAR
+
+This is the most important part of the task.
+
+Implement a functional 360-degree 2D LiDAR that does not depend on OGRE 2, GPU-based rendering or modern OpenGL features.
+
+Prefer a CPU-based ray-casting implementation using supported Gazebo Harmonic APIs.
+
+The LiDAR must:
+
+- Detect static obstacles.
+- Detect walls and arbitrary supported collision geometries.
+- Detect other moving robots.
+- Produce realistic distance measurements.
+- Preserve the existing TurtleBot3 LiDAR's angular resolution, measurement range, field of view and update frequency.
+- Preserve the existing sensor's position and orientation.
+- Support independent measurements for multiple robot instances.
+- Produce correct timestamps using simulation time.
+- Correctly handle measurements where no obstacle is detected.
+- Avoid incorrectly detecting the robot's own collision geometry.
+- Produce scan data compatible with ROS 2 `sensor_msgs/msg/LaserScan` and the existing ROS–Gazebo bridge.
+
+Do not simply replace `gpu_lidar` with the legacy `ray` sensor type unless you can verify that the implementation is actually supported by Gazebo Harmonic.
+
+Inspect the available Gazebo Sim and Gazebo Physics APIs before selecting a CPU ray-casting implementation.
+
+Do not invent unsupported APIs.
+
+If an existing compatible CPU-based LiDAR plugin is available, consider reusing it instead of implementing unnecessary functionality from scratch.
+
+### IMU
+
+Preserve the existing TurtleBot3 IMU functionality, including:
+
+- Linear acceleration
+- Angular velocity
+- Orientation, where supported by the existing model
+- Correct coordinate frames
+- Simulation timestamps
+
+## 6. Interface compatibility
+
+The new robot must be designed so that the rest of the existing project does not need to know that the robot model has changed.
+
+Preserve compatibility with the current ROS interfaces, including:
+
+- `/robot_N/cmd_vel`
+- `/robot_N/scan`
+- `/robot_N/odom`
+- `/robot_N/imu`
+- `/tf`
+- `/tf_static`
+- `/clock`
+
+Preserve the corresponding message types and Gazebo Transport interfaces expected by the existing bridges.
+
+Maintain compatibility with coordinate frames such as:
+
+- `robot_N/map`
+- `robot_N/odom`
+- `robot_N/base_footprint`
+- `robot_N/base_scan`
+- `robot_N/imu_link`
+
+Inspect the existing implementation for the exact frame hierarchy.
+
+Do not introduce a separate localization or mapping system. The map frame and map-to-odom transformation must remain the responsibility of SLAM Toolbox.
+
+The new robot must support multiple instances with independent names, topics, sensor data and transformations.
+
+Future integration should require minimal changes to the existing robot-loading mechanism.
+
+## 7. Directory and file structure
+
+Create a new directory at the root of the repository:
+
+`RI_Course_Project/custom_robot/`
+
+Use the following structure as a starting point:
+
+```text
+custom_robot/
+├── model.sdf
+├── model.config
+├── CMakeLists.txt
+├── src/
+│   └── cpu_lidar.cpp
+├── include/
+├── worlds/
+│   └── test_world.sdf
+├── tests/
+├── scripts/
+└── README.md
+```
+
+File responsibilities:
+
+- `model.sdf`: Complete robot model, physical properties, joints, sensors and plugin configuration.
+- `model.config`: Gazebo model metadata.
+- `cpu_lidar.cpp`: CPU-based LiDAR implementation, if a custom Gazebo system plugin is necessary.
+- `CMakeLists.txt`: Standalone build configuration for the plugin.
+- `test_world.sdf`: Independent test environment containing known obstacle geometries.
+- `tests/`: Automated or reproducible validation tests.
+- `scripts/`: Standalone build and test scripts, if necessary.
+- `README.md`: Documentation, dependencies, build instructions and test instructions.
+
+Use SDF for the robot model and C++ for a custom Gazebo system plugin if required.
+
+Adapt this directory structure if technically necessary, but keep all new source files isolated inside `custom_robot/`.
+
+## 8. Strict restrictions
+
+Do not integrate the robot into the existing project.
+
+Specifically:
+
+- Do not modify existing launch files.
+- Do not modify `robot_model.py`.
+- Do not modify `frontier_explorer.py`.
+- Do not modify SLAM Toolbox configurations.
+- Do not modify existing ROS–Gazebo bridges.
+- Do not modify RViz configurations.
+- Do not modify the map generator.
+- Do not modify the existing TurtleBot3 model.
+- Do not modify existing package configuration or build files.
+- Do not modify system graphics drivers.
+- Do not install system dependencies without approval.
+- Do not commit or push changes to Git.
+- Do not delete, overwrite or refactor unrelated code.
+
+All new implementation files must remain isolated within `custom_robot/`.
+
+Any temporary bridge configuration or test launch file must also remain inside this directory.
+
+## 9. Standalone testing
+
+Create an independent test world that does not depend on the existing project's launch files, map generator, SLAM Toolbox or frontier exploration algorithm.
+
+The test world should contain:
+
+- A flat floor.
+- Several walls and obstacles at known distances.
+- At least one robot.
+- A reproducible test involving multiple robots.
+
+Validate the following:
+
+1. Gazebo starts using OGRE 1.
+2. The robot spawns correctly.
+3. The robot remains physically stable.
+4. The robot can move forward and backward.
+5. The robot can rotate.
+6. Odometry updates correctly.
+7. LiDAR measurements vary according to obstacle distances.
+8. LiDAR detects other robots.
+9. LiDAR measurements change correctly when the robot moves or rotates.
+10. Multiple robots can operate independently.
+11. Sensor messages and coordinate frames remain compatible with the existing project.
+12. The LiDAR does not initialize or depend on OGRE 2.
+
+Where possible, compare the LiDAR measurements against analytically calculated distances to known obstacles.
+
+Publishing scan messages is not sufficient. The measurements must be numerically meaningful and physically correct.
+
+## 10. Implementation principles
+
+- Prefer simple, reliable implementations over unnecessary complexity.
+- Reuse existing Gazebo functionality wherever possible.
+- Keep the implementation modular.
+- Avoid hardcoded world-specific obstacle positions.
+- Do not implement LiDAR using the existing project's occupancy grids or SLAM output.
+- Do not give the future exploration algorithm access to ground-truth positions or maps.
+- Ensure the CPU-based LiDAR operates on the simulated environment and produces realistic sensor observations.
+- Prioritize correctness and compatibility over visual appearance.
+- Ensure compatibility with Ubuntu ARM64.
+
+## 11. Final deliverables
+
+When finished, provide:
+
+1. A summary of the implementation.
+2. The complete directory structure.
+3. An explanation of each new file.
+4. An explanation of how the CPU-based LiDAR works.
+5. Required dependencies.
+6. Exact build commands.
+7. Exact commands for starting the standalone robot test using OGRE 1.
+8. Exact commands for testing velocity control, odometry and LiDAR.
+9. Test results.
+10. Known limitations.
+11. A compatibility assessment against the existing TurtleBot3.
+12. A brief description of what would eventually need to change to integrate the robot, without performing that integration.
+
+Do not claim that the robot works unless it has actually been tested.
+
+If a technical limitation prevents a fully functional CPU-based LiDAR implementation in Gazebo Harmonic, explain the limitation explicitly instead of creating a fake sensor or pretending that an unsupported implementation works.
+
+The final result should be an independently testable, functionally equivalent TurtleBot3 replacement that works in my Apple Silicon virtual machine without OGRE 2, while leaving the entire existing project untouched.
