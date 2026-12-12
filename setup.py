@@ -39,6 +39,7 @@ setup(
         'console_scripts': [
             'circle_driver = ri_course_project.circle_driver:main',
             'frontier_explorer = ri_course_project.frontier_explorer:main',
+            'fleet_coordinator = ri_course_project.fleet_coordinator:main',
             'odom_to_tf = ri_course_project.odom_to_tf:main',
         ],
     },

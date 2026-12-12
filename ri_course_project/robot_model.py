@@ -87,4 +87,35 @@ def configure_robot_model(model_sdf: str, robot_name: str) -> str:
             frame_id = ET.SubElement(sensor, 'gz_frame_id')
         frame_id.text = f'{robot_name}/{frame_name}'
 
+        if sensor_name == 'hls_lfcd_lds':
+            # The stock model scans at 5 Hz. When a robot turns at up to
+            # 0.5 rad/s that leaves ~0.1 rad between scans, which is enough
+            # for slam_toolbox to smear/duplicate walls. 10 Hz halves the
+            # gap without a large CPU cost for three robots.
+            update_rate = sensor.find('update_rate')
+            if update_rate is None:
+                update_rate = ET.SubElement(sensor, 'update_rate')
+            update_rate.text = '10'
+
+    # Publish each robot's pose in the Gazebo world.  The fleet coordinator
+    # uses it for collision arbitration (the per-robot odometry frames are
+    # independent, so they cannot be compared directly).
+    model_element = root.find('model')
+    if model_element is None:
+        raise ValueError('The SDF has no robot model')
+    pose_publisher = ET.SubElement(model_element, 'plugin', {
+        'filename': 'gz-sim-pose-publisher-system',
+        'name': 'gz::sim::systems::PosePublisher',
+    })
+    for element_name, value in (
+        ('publish_link_pose', 'false'),
+        ('publish_visual_pose', 'false'),
+        ('publish_collision_pose', 'false'),
+        ('publish_sensor_pose', 'false'),
+        ('publish_model_pose', 'true'),
+        ('topic', f'/model/{robot_name}/pose'),
+        ('update_frequency', '10'),
+    ):
+        ET.SubElement(pose_publisher, element_name).text = value
+
     return ET.tostring(root, encoding='unicode')

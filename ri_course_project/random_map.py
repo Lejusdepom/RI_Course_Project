@@ -2,17 +2,13 @@ import random
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
-
-WORLD_WIDTH = 12.0
-WORLD_HEIGHT = 10.0
-WALL_HEIGHT = 1.5
-WALL_THICKNESS = 0.3
-SPAWN_POSES = (
-    (-2.0, -1.0),
-    (0.0, 1.0),
-    (2.0, -1.0),
+from ri_course_project.map_generator.creat_map import (
+    SPAWN_POSES,
+    WALL_HEIGHT,
+    WALL_THICKNESS,
+    WORLD_HEIGHT,
+    WORLD_WIDTH,
 )
-
 
 @dataclass(frozen=True)
 class Obstacle:

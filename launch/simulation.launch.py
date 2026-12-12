@@ -21,8 +21,7 @@ from launch_ros.event_handlers import OnStateTransition
 from launch_ros.events.lifecycle import ChangeState
 from lifecycle_msgs.msg import Transition
 
-from ri_course_project.random_map import SPAWN_POSES
-from ri_course_project.map_generator.creat_map import generate_world
+from ri_course_project.map_generator.creat_map import SPAWN_POSES, generate_world
 from ri_course_project.robot_model import configure_robot_model, sensor_frame_poses
 
 
@@ -47,7 +46,6 @@ def _slam_node(name: str, params_file: str) -> LifecycleNode:
                 'map_frame': f'{name}/map',
                 'scan_topic': f'/{name}/scan',
                 'map_update_interval': 1.0,
-                'minimum_time_interval': 0.25,
             },
         ],
         remappings=[
@@ -84,8 +82,17 @@ def launch_setup(context, *args, **kwargs):
     with_exploration = (
         LaunchConfiguration('exploration').perform(context).lower() == 'true'
     )
+    with_reunion = (
+        LaunchConfiguration('reunion').perform(context).lower() == 'true'
+    )
+    with_debug_control = (
+        LaunchConfiguration('debug_control').perform(context).lower() == 'true'
+    )
     is_wsl = bool(os.environ.get('WSL_DISTRO_NAME'))
     render_engine = LaunchConfiguration('render_engine').perform(context).strip()
+    with_headless = (
+        LaunchConfiguration('headless').perform(context).lower() == 'true'
+    )
     if is_wsl and render_engine.lower() == 'ogre':
         # WSLg's OpenGL/D3D12 stack segfaults in glXChooseFBConfig with the
         # legacy OGRE renderer; keep the default (ogre2) on WSL.
@@ -96,15 +103,42 @@ def launch_setup(context, *args, **kwargs):
     turtlebot_share = get_package_share_directory('turtlebot3_gazebo')
     ros_gz_share = get_package_share_directory('ros_gz_sim')
     slam_params_file = os.path.join(
-        get_package_share_directory('slam_toolbox'),
+        get_package_share_directory('ri_course_project'),
         'config',
-        'mapper_params_online_async.yaml',
+        'slam_params.yaml',
     )
+
+    print('Building world...')
+
+    world_width = float(LaunchConfiguration('world_width').perform(context))
+    world_height = float(LaunchConfiguration('world_height').perform(context))
+    grid_width = int(LaunchConfiguration('grid_width').perform(context))
+    grid_height = int(LaunchConfiguration('grid_height').perform(context))
+    world_xml = generate_world(
+        'test',
+        seed=seed,
+        out_width=grid_width,
+        out_height=grid_height,
+        world_width=world_width,
+        world_height=world_height,
+    )
+
+    real_time_factor = float(
+        LaunchConfiguration('real_time_factor').perform(context)
+    )
+    if real_time_factor != 1.0:
+        world_xml = world_xml.replace(
+            '<real_time_factor>1.0</real_time_factor>',
+            f'<real_time_factor>{real_time_factor}</real_time_factor>',
+        )
 
     map_directory = Path.home() / '.ros' / 'ri_course_project' / 'maps'
     map_directory.mkdir(parents=True, exist_ok=True)
-    world = map_directory / f'collaborative_slam_seed_{seed}.sdf'
-    world.write_text(generate_world("test", seed=seed), encoding='utf-8')
+    world = map_directory / (
+        f'collaborative_slam_seed_{seed}'
+        f'_w{world_width:g}_h{world_height:g}.sdf'
+    )
+    world.write_text(world_xml, encoding='utf-8')
 
     models = os.path.join(turtlebot_share, 'models')
     source_robot_model = Path(
@@ -118,7 +152,10 @@ def launch_setup(context, *args, **kwargs):
     rviz_directory.mkdir(parents=True, exist_ok=True)
     rviz_template = _load_rviz_template()
 
-    gz_args = '-r -v 3 '
+    gz_args = ''
+    if with_headless:
+        gz_args += '-s '
+    gz_args += '-r -v 3 '
     if render_engine:
         gz_args += f'--render-engine {render_engine} '
     gz_args += str(world)
@@ -138,9 +175,17 @@ def launch_setup(context, *args, **kwargs):
     explorers = []
     robot_names = ('robot_1', 'robot_2', 'robot_3')
 
+    # Keep the default spawn layout but shrink it with the world so robots do
+    # not start inside the boundary walls when world_width/world_height are
+    # reduced.
+    spawn_scale = min(world_width / 12.0, world_height / 10.0)
+    spawn_poses = [
+        (x * spawn_scale, y * spawn_scale) for x, y in SPAWN_POSES
+    ]
+
     for name, (x, y) in zip(
         robot_names,
-        SPAWN_POSES,
+        spawn_poses,
         strict=True,
     ):
         robot_model = robot_models_directory / f'{name}.sdf'
@@ -176,12 +221,14 @@ def launch_setup(context, *args, **kwargs):
                     f'/model/{name}/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
                     f'/model/{name}/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
                     f'/model/{name}/imu@sensor_msgs/msg/Imu[gz.msgs.IMU',
+                    f'/model/{name}/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose',
                 ],
                 remappings=[
                     (f'/model/{name}/cmd_vel', f'/{name}/cmd_vel'),
                     (f'/model/{name}/scan', f'/{name}/scan'),
                     (f'/model/{name}/odom', f'/{name}/odom'),
                     (f'/model/{name}/imu', f'/{name}/imu'),
+                    (f'/model/{name}/pose', f'/{name}/world_pose'),
                 ],
                 output='screen',
             )
@@ -216,6 +263,7 @@ def launch_setup(context, *args, **kwargs):
                     parameters=[{
                         'use_sim_time': True,
                         'robot_name': name,
+                        'debug_control': with_debug_control,
                     }],
                     output='screen',
                 )
@@ -263,6 +311,19 @@ def launch_setup(context, *args, **kwargs):
         output='screen',
     )
 
+    coordinator = Node(
+        package='ri_course_project',
+        executable='fleet_coordinator',
+        name='fleet_coordinator',
+        parameters=[{
+            'use_sim_time': True,
+            'robot_names': list(robot_names),
+            'world_name': 'collaborative_slam',
+            'remove_collided': True,
+        }],
+        output='screen',
+    )
+
     return [
         SetEnvironmentVariable(
             name='GZ_SIM_RESOURCE_PATH',
@@ -280,6 +341,7 @@ def launch_setup(context, *args, **kwargs):
         circle_driver,
         *[action for node in slam_nodes for action in (node, *_lifecycle_events(node))],
         *explorers,
+        *([coordinator] if with_reunion else []),
         *rviz_nodes,
     ]
 
@@ -297,6 +359,49 @@ def generate_launch_description():
             description='Number of randomly placed obstacles',
         ),
         DeclareLaunchArgument(
+            'world_width',
+            default_value='12.0',
+            description='Gazebo world width in metres',
+        ),
+        DeclareLaunchArgument(
+            'world_height',
+            default_value='10.0',
+            description='Gazebo world height (depth) in metres',
+        ),
+        DeclareLaunchArgument(
+            'grid_width',
+            default_value='24',
+            description=(
+                'WFC grid width in cells; obstacle size is '
+                'world_width / grid_width'
+            ),
+        ),
+        DeclareLaunchArgument(
+            'grid_height',
+            default_value='20',
+            description=(
+                'WFC grid height in cells; obstacle size is '
+                'world_height / grid_height'
+            ),
+        ),
+        DeclareLaunchArgument(
+            'real_time_factor',
+            default_value='1.0',
+            description=(
+                'Gazebo real-time factor; 2 runs ~2x wall-clock speed, '
+                '4 ~4x. SLAM/ROS follow because everything uses sim time. '
+                'Requires the CPU to keep up.'
+            ),
+        ),
+        DeclareLaunchArgument(
+            'headless',
+            default_value='false',
+            description=(
+                'Run Gazebo server-only (-s, no Gazebo GUI); combine with '
+                'rviz:=false for maximum speed / less rendering.'
+            ),
+        ),
+        DeclareLaunchArgument(
             'drive_in_circles',
             default_value='false',
             description='Automatically drive all robots in circles',
@@ -310,6 +415,16 @@ def generate_launch_description():
             'rviz',
             default_value='true',
             description='Open one independent RViz window per robot',
+        ),
+        DeclareLaunchArgument(
+            'reunion',
+            default_value='true',
+            description='Match maps across robots, plan rendezvous and arbitrate collisions',
+        ),
+        DeclareLaunchArgument(
+            'debug_control',
+            default_value='false',
+            description='Log frontier controller state once per second',
         ),
         DeclareLaunchArgument(
             'render_engine',

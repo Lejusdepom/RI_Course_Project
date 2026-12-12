@@ -62,7 +62,9 @@ def generate_world(
     flip=False,
     rotate=False,
     render_iterations=False,
-    seed=42
+    seed=42,
+    world_width=WORLD_WIDTH,
+    world_height=WORLD_HEIGHT,
 ) -> str:
 
     # Generate WFC image
@@ -160,44 +162,44 @@ def generate_world(
             ET.SubElement(material, 'diffuse').text = '0.7 0.7 0.7 1'
 
     # Boundary walls
-    half_width = WORLD_WIDTH / 2
-    half_height = WORLD_HEIGHT / 2
+    half_width = world_width / 2
+    half_height = world_height / 2
 
     wall_color = (0.3, 0.3, 0.3, 1)
 
     _add_box_model(
         world, 'wall_north',
         0, half_height - WALL_THICKNESS / 2,
-        WORLD_WIDTH, WALL_THICKNESS,
+        world_width, WALL_THICKNESS,
         WALL_HEIGHT, wall_color
     )
 
     _add_box_model(
         world, 'wall_south',
         0, -half_height + WALL_THICKNESS / 2,
-        WORLD_WIDTH, WALL_THICKNESS,
+        world_width, WALL_THICKNESS,
         WALL_HEIGHT, wall_color
     )
 
     _add_box_model(
         world, 'wall_east',
         half_width - WALL_THICKNESS / 2, 0,
-        WALL_THICKNESS, WORLD_HEIGHT,
+        WALL_THICKNESS, world_height,
         WALL_HEIGHT, wall_color
     )
 
     _add_box_model(
         world, 'wall_west',
         -half_width + WALL_THICKNESS / 2, 0,
-        WALL_THICKNESS, WORLD_HEIGHT,
+        WALL_THICKNESS, world_height,
         WALL_HEIGHT, wall_color
     )
 
     # Convert WFC pixels into Gazebo obstacles
     pixel_height, pixel_width = binary.shape
 
-    dx = (WORLD_WIDTH - 2 * WALL_THICKNESS) / pixel_width
-    dy = (WORLD_HEIGHT - 2 * WALL_THICKNESS) / pixel_height
+    dx = (world_width - 2 * WALL_THICKNESS) / pixel_width
+    dy = (world_height - 2 * WALL_THICKNESS) / pixel_height
 
     for index, (x, y) in enumerate(coordinates):
 
