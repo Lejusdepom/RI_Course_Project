@@ -107,15 +107,13 @@ The launch file also publishes the fixed transforms from each robot's
 from the Gazebo SDF. Together with the bridged odometry transform, this
 connects each scan to its robot's odometry frame.
 
-To visualize robot 1's scan in RViz, stop any temporary `lidar_view` static
-transform publisher, run `rviz2 --ros-args -p use_sim_time:=true`, set
-**Fixed Frame** to `robot_1/odom`, and add a **LaserScan** display with topic
-`/robot_1/scan`. Other ROS nodes using simulation time should also set
-`use_sim_time:=true`. This does not yet provide a robot model or a SLAM map
-in RViz.
 
-Check the full transform chain with:
+## LIDAR Visualization
+- To visualize the LIDAR in RViz, use the command `rviz2` in the terminal to open the program.
+- Go to global options -> Fixed Frame and write `robot_N/odom`.
+- Click in the add button below and select **Laser Scan** and repeat for the **Axes**
+- Go to **Topic** inside **Laser Scan** and write `/robot_N/scan` 
+- Go to **Reference Frame** inside **Axes** and write `/robot_N/base_scan` 
 
-```bash
-ros2 run tf2_ros tf2_echo robot_1/odom robot_1/base_scan
-```
+(Replace the N with the number of the robot you want to test)
+
