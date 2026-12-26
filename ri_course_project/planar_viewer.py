@@ -1,0 +1,248 @@
+"""Lightweight 2D visualization of the planar simulation.
+
+Displays the static world, each robot's pose/heading and its latest lidar
+scan.  It only subscribes to the standard ROS interface (``/robot_N/odom``
+and ``/robot_N/scan``), so it can also display data produced by the 3D
+Gazebo backend.
+"""
+
+import math
+import time
+
+import matplotlib.pyplot as plt
+import rclpy
+from matplotlib.patches import Polygon
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
+from sensor_msgs.msg import LaserScan
+
+from ri_course_project.planar_world import PlanarWorld, load_world_file
+from ri_course_project.robot_interface import (
+    ROBOT_NAMES,
+    odom_topic,
+    scan_topic,
+    sensor_xy_offset,
+)
+
+
+class PlanarViewer(Node):
+    def __init__(self) -> None:
+        super().__init__('planar_viewer')
+
+        self.robot_names = self._read_robot_names()
+        world_file = str(self.declare_parameter('world_file', '').value)
+        self.displays_per_second = self._positive_float('display_rate', 20.0)
+        self._world = (
+            load_world_file(world_file) if world_file else PlanarWorld()
+        )
+
+        self._odom_states: dict[str, tuple[float, float, float] | None] = {
+            name: None for name in self.robot_names
+        }
+        self._scan_data: dict[str, tuple[list[float], float, float] | None] = {
+            name: None for name in self.robot_names
+        }
+        self._scan_offsets = {
+            name: sensor_xy_offset('base_scan') for name in self.robot_names
+        }
+
+        scan_qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT)
+        self._subscriptions = []
+        for name in self.robot_names:
+            self._subscriptions.append(
+                self.create_subscription(
+                    Odometry,
+                    odom_topic(name),
+                    lambda message, robot=name: self._on_odom(message, robot),
+                    10,
+                )
+            )
+            self._subscriptions.append(
+                self.create_subscription(
+                    LaserScan,
+                    scan_topic(name),
+                    lambda message, robot=name: self._on_scan(message, robot),
+                    scan_qos,
+                )
+            )
+
+        self._setup_figure()
+        self._last_render = 0.0
+
+    def _read_robot_names(self) -> list[str]:
+        value = self.declare_parameter('robot_names', list(ROBOT_NAMES)).value
+        names = [str(name) for name in value]
+        if not names or any(not name for name in names):
+            raise ValueError('robot_names must contain at least one non-empty name')
+        if len(set(names)) != len(names):
+            raise ValueError('robot_names must be unique')
+        return names
+
+    def _positive_float(self, name: str, default: float) -> float:
+        value = float(self.declare_parameter(name, float(default)).value)
+        if not math.isfinite(value) or value <= 0.0:
+            raise ValueError(f'{name} must be a positive finite number')
+        return value
+
+    def _on_odom(self, message: Odometry, robot_name: str) -> None:
+        pose = message.pose.pose
+        orientation = pose.orientation
+        yaw = math.atan2(
+            2.0 * (orientation.w * orientation.z
+                   + orientation.x * orientation.y),
+            1.0 - 2.0 * (orientation.y * orientation.y
+                         + orientation.z * orientation.z),
+        )
+        self._odom_states[robot_name] = (
+            pose.position.x,
+            pose.position.y,
+            yaw,
+        )
+
+    def _on_scan(self, message: LaserScan, robot_name: str) -> None:
+        self._scan_data[robot_name] = (
+            list(message.ranges),
+            float(message.angle_min),
+            float(message.angle_increment),
+        )
+
+    def _setup_figure(self) -> None:
+        plt.ion()
+        self._figure, self._axes = plt.subplots(figsize=(10, 8))
+        self._figure.patch.set_facecolor('#20242b')
+        self._axes.set_facecolor('#15181d')
+        self._axes.set_aspect('equal')
+        self._axes.set_title('2D simulation', color='white')
+        self._axes.tick_params(colors='#a0a8b4')
+        for spine in self._axes.spines.values():
+            spine.set_color('#444c5a')
+
+        if self._world.boxes:
+            for box in self._world.boxes:
+                self._axes.add_patch(
+                    Polygon(
+                        box.corners(),
+                        closed=True,
+                        facecolor='#5c6675',
+                        edgecolor='#8993a3',
+                        zorder=1,
+                    )
+                )
+            min_x, max_x, min_y, max_y = self._world.bounds()
+            padding = 0.5
+            self._axes.set_xlim(min_x - padding, max_x + padding)
+            self._axes.set_ylim(min_y - padding, max_y + padding)
+        else:
+            self._axes.set_xlim(-6.0, 6.0)
+            self._axes.set_ylim(-5.0, 5.0)
+
+        colormap = plt.get_cmap('tab10')
+        self._scan_lines = {}
+        self._robot_markers = {}
+        self._heading_lines = {}
+        self._labels = {}
+        for index, name in enumerate(self.robot_names):
+            color = colormap(index % 10)
+            self._scan_lines[name], = self._axes.plot(
+                [], [],
+                linestyle='None',
+                marker='.',
+                markersize=2.5,
+                color=color,
+                alpha=0.8,
+                zorder=2,
+            )
+            self._robot_markers[name], = self._axes.plot(
+                [], [],
+                linestyle='None',
+                marker='o',
+                markersize=8,
+                color=color,
+                markeredgecolor='white',
+                zorder=4,
+                label=name,
+            )
+            self._heading_lines[name], = self._axes.plot(
+                [], [],
+                linewidth=2.0,
+                color=color,
+                zorder=3,
+            )
+            self._labels[name] = self._axes.text(
+                0.0, 0.0, name, color=color, fontsize=9, zorder=5
+            )
+
+        self._axes.legend(
+            loc='upper right',
+            facecolor='#20242b',
+            edgecolor='#444c5a',
+            labelcolor='white',
+        )
+        self._figure.tight_layout()
+        plt.show(block=False)
+
+    def render(self) -> None:
+        now = time.monotonic()
+        if now - self._last_render < 1.0 / self.displays_per_second:
+            return
+        self._last_render = now
+
+        for name in self.robot_names:
+            odom_state = self._odom_states.get(name)
+            if odom_state is None:
+                continue
+            x, y, yaw = odom_state
+            self._robot_markers[name].set_data([x], [y])
+            heading_length = 0.3
+            self._heading_lines[name].set_data(
+                [x, x + heading_length * math.cos(yaw)],
+                [y, y + heading_length * math.sin(yaw)],
+            )
+            self._labels[name].set_position((x + 0.12, y + 0.12))
+
+            scan_data = self._scan_data.get(name)
+            if scan_data is None:
+                self._scan_lines[name].set_data([], [])
+                continue
+            ranges, angle_min, angle_increment = scan_data
+            offset_x, offset_y = self._scan_offsets[name]
+            cosine = math.cos(yaw)
+            sine = math.sin(yaw)
+            sensor_x = x + cosine * offset_x - sine * offset_y
+            sensor_y = y + sine * offset_x + cosine * offset_y
+            points_x = []
+            points_y = []
+            for index, distance in enumerate(ranges):
+                if not math.isfinite(distance) or distance <= 0.0:
+                    continue
+                angle = yaw + angle_min + index * angle_increment
+                points_x.append(sensor_x + distance * math.cos(angle))
+                points_y.append(sensor_y + distance * math.sin(angle))
+            self._scan_lines[name].set_data(points_x, points_y)
+
+        self._figure.canvas.draw_idle()
+        self._figure.canvas.flush_events()
+
+    def is_open(self) -> bool:
+        return plt.fignum_exists(self._figure.number)
+
+
+def main(args: list[str] | None = None) -> None:
+    rclpy.init(args=args)
+    node = PlanarViewer()
+    try:
+        while rclpy.ok() and node.is_open():
+            rclpy.spin_once(node, timeout_sec=0.02)
+            node.render()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        plt.close('all')
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

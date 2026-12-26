@@ -1,10 +1,12 @@
 import math
 import xml.etree.ElementTree as ET
 
-
-SENSORS = (
-    ('hls_lfcd_lds', 'scan', 'base_scan'),
-    ('tb3_imu', 'imu', 'imu_link'),
+from ri_course_project.robot_interface import (
+    SENSORS,
+    base_frame,
+    gazebo_topic,
+    odom_frame,
+    robot_frame,
 )
 
 
@@ -54,10 +56,10 @@ def configure_robot_model(model_sdf: str, robot_name: str) -> str:
 
     diff_drive = diff_drive_plugins[0]
     for element_name, value in (
-        ('topic', f'/model/{robot_name}/cmd_vel'),
-        ('odom_topic', f'/model/{robot_name}/odom'),
-        ('frame_id', f'{robot_name}/odom'),
-        ('child_frame_id', f'{robot_name}/base_footprint'),
+        ('topic', gazebo_topic(robot_name, 'cmd_vel')),
+        ('odom_topic', gazebo_topic(robot_name, 'odom')),
+        ('frame_id', odom_frame(robot_name)),
+        ('child_frame_id', base_frame(robot_name)),
     ):
         element = diff_drive.find(element_name)
         if element is None:
@@ -80,12 +82,12 @@ def configure_robot_model(model_sdf: str, robot_name: str) -> str:
         topic = sensor.find('topic')
         if topic is None:
             raise ValueError(f'The {sensor_name} sensor has no topic')
-        topic.text = f'/model/{robot_name}/{topic_name}'
+        topic.text = gazebo_topic(robot_name, topic_name)
 
         frame_id = sensor.find('gz_frame_id')
         if frame_id is None:
             frame_id = ET.SubElement(sensor, 'gz_frame_id')
-        frame_id.text = f'{robot_name}/{frame_name}'
+        frame_id.text = robot_frame(robot_name, frame_name)
 
         if sensor_name == 'hls_lfcd_lds':
             # The stock model scans at 5 Hz. When a robot turns at up to
@@ -113,7 +115,7 @@ def configure_robot_model(model_sdf: str, robot_name: str) -> str:
         ('publish_collision_pose', 'false'),
         ('publish_sensor_pose', 'false'),
         ('publish_model_pose', 'true'),
-        ('topic', f'/model/{robot_name}/pose'),
+        ('topic', gazebo_topic(robot_name, 'pose')),
         ('update_frequency', '10'),
     ):
         ET.SubElement(pose_publisher, element_name).text = value

@@ -16,6 +16,7 @@
   <exec_depend>ros_gz_bridge</exec_depend>
   <exec_depend>turtlebot3_gazebo</exec_depend>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>builtin_interfaces</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
   <exec_depend>rosgraph_msgs</exec_depend>

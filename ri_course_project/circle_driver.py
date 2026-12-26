@@ -4,13 +4,15 @@ import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
 
+from ri_course_project.robot_interface import ROBOT_NAMES, cmd_vel_topic
+
 
 class CircleDriver(Node):
     def __init__(self) -> None:
         super().__init__('circle_driver')
         robot_names = list(
             self.declare_parameter(
-                'robot_names', ['robot_1', 'robot_2', 'robot_3']
+                'robot_names', list(ROBOT_NAMES)
             ).value
         )
         self.linear_speed = float(
@@ -31,7 +33,7 @@ class CircleDriver(Node):
             raise ValueError('publish_rate must be a positive finite number')
 
         self._cmd_publishers = [
-            self.create_publisher(Twist, f'/{name}/cmd_vel', 10)
+            self.create_publisher(Twist, cmd_vel_topic(name), 10)
             for name in robot_names
         ]
         self.timer = self.create_timer(1.0 / publish_rate, self.publish_commands)

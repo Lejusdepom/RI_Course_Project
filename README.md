@@ -32,6 +32,72 @@ ros2 launch ri_course_project simulation.launch.py
 Three robots are spawned at the poses defined in `launch/simulation.launch.py`.
 The TurtleBot3 Burger model is provided by `turtlebot3_gazebo`.
 
+## 2D simulation and visualization
+
+A lightweight kinematic 2D backend is available alongside the Gazebo 3D
+simulation. It reads the same generated SDF world, spawns the robots at the
+same poses and exposes the exact same ROS interface (topics, message types,
+TF frames and `/clock`), so drivers, SLAM nodes and RViz work unchanged:
+
+```bash
+# 2D simulation with the Matplotlib viewer
+ros2 launch ri_course_project simulation.launch.py visualization:=2d
+
+# 2D simulation accelerated 5x (simulated time)
+ros2 launch ri_course_project simulation.launch.py visualization:=2d time_scale:=5.0
+
+# 2D simulation at maximum speed (CPU-bound, ignores time_scale)
+ros2 launch ri_course_project simulation.launch.py visualization:=2d max_speed:=true
+
+# 2D simulation without the viewer window
+ros2 launch ri_course_project simulation.launch.py visualization:=2d show_2d_viewer:=false
+
+# 2D simulation without the per-robot RViz windows
+ros2 launch ri_course_project simulation.launch.py visualization:=2d rviz:=false
+
+# 2D simulation with the circle driver instead of the frontier explorers
+ros2 launch ri_course_project simulation.launch.py visualization:=2d drive_in_circles:=true
+```
+
+`visualization` defaults to `3d` (Gazebo). `time_scale` (default `1.0`)
+multiplies simulated time in the 2D backend, `max_speed:=true` advances the 2D
+simulation as fast as the CPU allows, and `show_2d_viewer` (default `true`)
+controls whether the Matplotlib window is opened.
+
+Both backends launch the same controllers behind the scenes: one
+`slam_toolbox` instance per robot, one `frontier_explorer` per robot and the
+`fleet_coordinator` when `reunion:=true`. The 2D simulator also publishes
+`/robot_N/world_pose` like the Gazebo pose bridge, so the coordinator works
+identically in both modes. `drive_in_circles` defaults to `false` in both
+modes; set `drive_in_circles:=true` to drive the robots in circles instead of
+using the frontier explorers.
+
+The per-robot RViz windows (SLAM map, scan, fleet hypotheses and rendezvous
+path) are launched in both modes when `rviz:=true` (the default). Disable them
+with `rviz:=false` to keep only the lightweight 2D viewer. The generated RViz
+configs are saved under `~/.ros/ri_course_project/rviz/robot_N.rviz` and can be
+opened manually:
+
+```bash
+rviz2 -d ~/.ros/ri_course_project/rviz/robot_1.rviz
+```
+
+The 2D viewer only subscribes to `/robot_N/odom` and `/robot_N/scan`, so it can
+also be launched on its own to display data from the 3D Gazebo backend:
+
+```bash
+ros2 run ri_course_project planar_viewer --ros-args \
+  -p world_file:=$HOME/.ros/ri_course_project/maps/collaborative_slam_seed_42.sdf
+```
+
+Omit `world_file` to display only the robots and their scans without the static
+world. The 2D simulator can likewise be started standalone:
+
+```bash
+ros2 run ri_course_project planar_simulator --ros-args \
+  -p world_file:=$HOME/.ros/ri_course_project/maps/collaborative_slam_seed_42.sdf
+```
+
 ## Reproducible random maps
 
 The launch file generates a bounded world with randomly placed obstacles.
@@ -47,9 +113,9 @@ three initial robot positions and do not overlap one another.
 
 ## Robot movement
 
-By default, the three robots continuously drive in circles. Disable this
-behavior when launching with `drive_in_circles:=false`. To start the circle
-driver separately:
+By default the three robots are driven by the frontier explorers in both 2D
+and 3D modes. Enable the circle driver instead with
+`drive_in_circles:=true`. To start the circle driver separately:
 
 ```bash
 ros2 run ri_course_project circle_driver
