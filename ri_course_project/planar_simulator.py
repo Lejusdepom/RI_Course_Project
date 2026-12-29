@@ -24,7 +24,7 @@ from sensor_msgs.msg import Imu, LaserScan
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
 from ri_course_project.planar_robot import PlanarRobot
-from ri_course_project.planar_world import load_world_file
+from ri_course_project.planar_world import find_spawn_positions, load_world_file
 from ri_course_project.random_map import SPAWN_POSES
 from ri_course_project.robot_interface import (
     LIDAR_SPEC,
@@ -116,6 +116,25 @@ class PlanarSimulator(Node):
                 'spawn poses'
             )
 
+        default_spawns = [
+            coordinate for pose in SPAWN_POSES for coordinate in pose
+        ]
+        spawn_values = self.declare_parameter('spawn_positions', default_spawns).value
+        if len(spawn_values) % 2 or len(spawn_values) < 2 * len(self.robot_names):
+            raise ValueError('spawn_positions must contain an x and y for each robot')
+        proposed_spawns = [
+            (float(spawn_values[index]), float(spawn_values[index + 1]))
+            for index in range(0, 2 * len(self.robot_names), 2)
+        ]
+        spawn_poses = find_spawn_positions(self.world, proposed_spawns)
+        for name, proposed, actual in zip(
+            self.robot_names, proposed_spawns, spawn_poses, strict=True
+        ):
+            if proposed != actual:
+                self.get_logger().warning(
+                    f'{name} spawn {proposed} is blocked; using {actual}'
+                )
+
         scan_pose = SENSOR_FRAME_POSES['base_scan']
         self.robots = [
             PlanarRobot(
@@ -126,7 +145,7 @@ class PlanarSimulator(Node):
             )
             for name, (x, y) in zip(
                 self.robot_names,
-                SPAWN_POSES,
+                spawn_poses,
                 strict=True,
             )
         ]

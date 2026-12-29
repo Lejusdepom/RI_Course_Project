@@ -7,6 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ri_course_project.robot_interface import SPAWN_CLEARANCE_RADIUS
+
 
 @dataclass(frozen=True)
 class Box:
@@ -258,6 +260,75 @@ class PlanarWorld:
 
 def load_world_file(path: str | Path) -> PlanarWorld:
     return PlanarWorld.from_sdf(Path(path).read_text(encoding='utf-8'))
+
+
+def find_spawn_positions(
+    world: PlanarWorld,
+    proposed: list[tuple[float, float]] | tuple[tuple[float, float], ...],
+) -> list[tuple[float, float]]:
+    """Keep safe poses or find the nearest free 5 cm grid point inside the world."""
+    radius = SPAWN_CLEARANCE_RADIUS
+    min_x, max_x, min_y, max_y = world.bounds()
+    if (
+        not world.boxes
+        or max_x - min_x < 2 * radius
+        or max_y - min_y < 2 * radius
+    ):
+        raise ValueError('World has no bounded area for a free spawn')
+
+    def clear_mask(xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+        clear = (
+            (xs >= min_x + radius) & (xs <= max_x - radius)
+            & (ys >= min_y + radius) & (ys <= max_y - radius)
+        )
+        for box in world.boxes:
+            dx, dy = xs - box.center_x, ys - box.center_y
+            cosine, sine = math.cos(box.yaw), math.sin(box.yaw)
+            local_x = cosine * dx + sine * dy
+            local_y = -sine * dx + cosine * dy
+            nearest_x = np.maximum(np.abs(local_x) - box.width / 2, 0.0)
+            nearest_y = np.maximum(np.abs(local_y) - box.depth / 2, 0.0)
+            clear &= nearest_x**2 + nearest_y**2 >= radius**2
+        return clear
+
+    positions: list[tuple[float, float]] = []
+    candidates: tuple[np.ndarray, np.ndarray] | None = None
+    for x, y in proposed:
+        if not math.isfinite(x) or not math.isfinite(y):
+            raise ValueError('Proposed spawn positions must be finite')
+
+        def separated(xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+            result = np.ones(xs.shape, dtype=bool)
+            for other_x, other_y in positions:
+                result &= (
+                    (xs - other_x)**2 + (ys - other_y)**2 >= (2 * radius)**2
+                )
+            return result
+
+        xs, ys = np.array([x]), np.array([y])
+        if (clear_mask(xs, ys) & separated(xs, ys))[0]:
+            positions.append((x, y))
+            continue
+
+        if candidates is None:
+            grid_x, grid_y = np.meshgrid(
+                np.arange(min_x + radius, max_x - radius, 0.05),
+                np.arange(min_y + radius, max_y - radius, 0.05),
+            )
+            xs, ys = grid_x.ravel(), grid_y.ravel()
+            clear = clear_mask(xs, ys)
+            candidates = xs[clear], ys[clear]
+        xs, ys = candidates
+        available = separated(xs, ys)
+        if not np.any(available):
+            raise ValueError(f'Could not find a free spawn near ({x:.2f}, {y:.2f})')
+        available_x, available_y = xs[available], ys[available]
+        nearest = int(np.argmin((available_x - x)**2 + (available_y - y)**2))
+        positions.append((
+            float(available_x[nearest]), float(available_y[nearest])
+        ))
+
+    return positions
 
 
 def _parse_pose(element: ET.Element | None) -> tuple[float, ...]:

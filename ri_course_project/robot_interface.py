@@ -13,6 +13,9 @@ from dataclasses import dataclass
 
 ROBOT_NAMES = ('robot_1', 'robot_2', 'robot_3')
 
+# Encloses the Burger's offset base and wheels, with a small safety margin.
+SPAWN_CLEARANCE_RADIUS = 0.15
+
 SCAN_SENSOR_NAME = 'hls_lfcd_lds'
 IMU_SENSOR_NAME = 'tb3_imu'
 

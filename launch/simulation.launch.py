@@ -22,7 +22,13 @@ from launch_ros.event_handlers import OnStateTransition
 from launch_ros.events.lifecycle import ChangeState
 from lifecycle_msgs.msg import Transition
 
-from ri_course_project.map_generator.creat_map import SPAWN_POSES, generate_world
+from ri_course_project.map_generator.creat_map import (
+    GRID_HEIGHT,
+    GRID_WIDTH,
+    SPAWN_POSES,
+    generate_world,
+)
+from ri_course_project.planar_world import find_spawn_positions, load_world_file
 from ri_course_project.robot_interface import (
     ROBOT_NAMES,
     base_frame,
@@ -41,8 +47,8 @@ def _write_world(
     *,
     world_width: float = 12.0,
     world_height: float = 10.0,
-    grid_width: int = 24,
-    grid_height: int = 20,
+    grid_width: int = GRID_WIDTH,
+    grid_height: int = GRID_HEIGHT,
     real_time_factor: float = 1.0,
 ) -> Path:
     """Generate the shared SDF world file used by both 3D and 2D backends."""
@@ -143,6 +149,16 @@ def launch_setup(context, *args, **kwargs):
         grid_height=grid_height,
         real_time_factor=real_time_factor,
     )
+    spawn_scale = min(world_width / 12.0, world_height / 10.0)
+    proposed_spawns = [(x * spawn_scale, y * spawn_scale) for x, y in SPAWN_POSES]
+    spawn_poses = find_spawn_positions(load_world_file(world), proposed_spawns)
+    for name, proposed, actual in zip(
+        ROBOT_NAMES, proposed_spawns, spawn_poses, strict=True
+    ):
+        if proposed != actual:
+            get_logger('simulation.launch').warning(
+                f'{name} spawn {proposed} is blocked; using {actual}'
+            )
 
     drive_in_circles_arg = (
         LaunchConfiguration('drive_in_circles').perform(context).strip().lower()
@@ -266,6 +282,9 @@ def launch_setup(context, *args, **kwargs):
                 'world_file': str(world),
                 'time_scale': time_scale,
                 'max_speed': max_speed,
+                'spawn_positions': [
+                    coordinate for pose in spawn_poses for coordinate in pose
+                ],
             }],
             output='screen',
         )
@@ -327,14 +346,6 @@ def launch_setup(context, *args, **kwargs):
     robots = []
     bridges = []
     static_transforms = []
-
-    # Keep the default spawn layout but shrink it with the world so robots do
-    # not start inside the boundary walls when world_width/world_height are
-    # reduced.
-    spawn_scale = min(world_width / 12.0, world_height / 10.0)
-    spawn_poses = [
-        (x * spawn_scale, y * spawn_scale) for x, y in SPAWN_POSES
-    ]
 
     for name, (x, y) in zip(
         robot_names,
@@ -463,7 +474,7 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'grid_width',
-            default_value='24',
+            default_value=str(GRID_WIDTH),
             description=(
                 'WFC grid width in cells; obstacle size is '
                 'world_width / grid_width'
@@ -471,7 +482,7 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'grid_height',
-            default_value='20',
+            default_value=str(GRID_HEIGHT),
             description=(
                 'WFC grid height in cells; obstacle size is '
                 'world_height / grid_height'

@@ -12,6 +12,8 @@ WORLD_WIDTH = 12.0
 WORLD_HEIGHT = 10.0
 WALL_HEIGHT = 1.5
 WALL_THICKNESS = 0.3
+GRID_WIDTH = 16
+GRID_HEIGHT = 13
 
 SPAWN_POSES = (
     (-2.0, -1.0),
@@ -57,8 +59,8 @@ def _add_box_model(
 def generate_world(
     image,
     pattern_size=3,
-    out_height=20,
-    out_width=24,
+    out_height=GRID_HEIGHT,
+    out_width=GRID_WIDTH,
     flip=False,
     rotate=False,
     render_iterations=False,

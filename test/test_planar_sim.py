@@ -3,7 +3,11 @@ import math
 import pytest
 
 from ri_course_project.planar_robot import PlanarRobot
-from ri_course_project.planar_world import Box, PlanarWorld
+from ri_course_project.planar_world import Box, PlanarWorld, find_spawn_positions
+from ri_course_project.map_generator.creat_map import (
+    SPAWN_POSES,
+    generate_world as generate_wfc_world,
+)
 from ri_course_project.random_map import generate_world
 from ri_course_project.robot_interface import (
     LIDAR_SPEC,
@@ -19,6 +23,7 @@ from ri_course_project.robot_interface import (
     scan_frame,
     scan_topic,
     sensor_xy_offset,
+    SPAWN_CLEARANCE_RADIUS,
 )
 
 
@@ -104,6 +109,71 @@ def test_raycast_handles_rotated_boxes():
 
     assert world.raycast(0.0, 0.0, 0.0, 10.0) == pytest.approx(1.0)
     assert math.isinf(world.raycast(0.0, 0.0, math.pi / 2.0, 10.0))
+
+
+def test_spawn_positions_preserve_safe_positions_and_relocate_blocked_robots():
+    world = PlanarWorld((
+        Box(0.0, 2.0, 4.0, 0.1),
+        Box(0.0, -2.0, 4.0, 0.1),
+        Box(2.0, 0.0, 0.1, 4.0),
+        Box(-2.0, 0.0, 0.1, 4.0),
+        Box(0.0, 0.0, 1.0, 1.0, yaw=math.pi / 4.0),
+    ))
+    proposed = [(-1.0, -1.0), (0.0, 0.0), (0.0, 0.0), (1.84, 0.0)]
+
+    positions = find_spawn_positions(world, proposed)
+
+    assert positions[0] == proposed[0]
+    assert positions[3] != proposed[3]
+    for index, (x, y) in enumerate(positions):
+        assert -2.0 + SPAWN_CLEARANCE_RADIUS < x < 2.0 - SPAWN_CLEARANCE_RADIUS
+        assert -2.0 + SPAWN_CLEARANCE_RADIUS < y < 2.0 - SPAWN_CLEARANCE_RADIUS
+        assert all(
+            math.hypot(x - other_x, y - other_y) >= 2 * SPAWN_CLEARANCE_RADIUS
+            for other_x, other_y in positions[:index]
+        )
+        for box in world.boxes:
+            dx, dy = x - box.center_x, y - box.center_y
+            local_x = math.cos(box.yaw) * dx + math.sin(box.yaw) * dy
+            local_y = -math.sin(box.yaw) * dx + math.cos(box.yaw) * dy
+            nearest_x = max(abs(local_x) - box.width / 2, 0.0)
+            nearest_y = max(abs(local_y) - box.depth / 2, 0.0)
+            assert math.hypot(nearest_x, nearest_y) >= SPAWN_CLEARANCE_RADIUS
+
+
+def test_spawn_positions_reject_world_without_enough_free_space():
+    world = PlanarWorld((Box(0.0, 0.0, 1.0, 1.0),))
+
+    with pytest.raises(ValueError, match='free spawn'):
+        find_spawn_positions(world, [(0.0, 0.0)])
+
+
+@pytest.mark.parametrize(
+    ('width', 'height', 'grid_width', 'grid_height'),
+    [(12.0, 10.0, 16, 13), (6.0, 5.0, 24, 20)],
+)
+def test_spawn_positions_clear_wfc_world_after_scaling(
+    width, height, grid_width, grid_height
+):
+    world = PlanarWorld.from_sdf(generate_wfc_world(
+        'test', seed=42, world_width=width, world_height=height,
+        out_width=grid_width, out_height=grid_height,
+    ))
+    scale = min(width / 12.0, height / 10.0)
+    proposed = [(x * scale, y * scale) for x, y in SPAWN_POSES]
+
+    positions = find_spawn_positions(world, proposed)
+
+    assert len(positions) == len(proposed)
+    for index, (x, y) in enumerate(positions):
+        assert all(
+            math.hypot(x - other_x, y - other_y) >= 2 * SPAWN_CLEARANCE_RADIUS
+            for other_x, other_y in positions[:index]
+        )
+        for box in world.boxes:
+            dx = max(abs(x - box.center_x) - box.width / 2, 0.0)
+            dy = max(abs(y - box.center_y) - box.depth / 2, 0.0)
+            assert math.hypot(dx, dy) >= SPAWN_CLEARANCE_RADIUS - 1e-10
 
 
 def test_planar_robot_integrates_straight_motion():

@@ -72,6 +72,11 @@ identically in both modes. `drive_in_circles` defaults to `false` in both
 modes; set `drive_in_circles:=true` to drive the robots in circles instead of
 using the frontier explorers.
 
+After generating the world, the simulator checks each spawn against its walls
+and other robots using a 0.15 m clearance radius for the Burger footprint.
+Blocked poses move to a nearby free position on a 5 cm grid; launch fails if
+none is found. Both backends use the same validated positions.
+
 The per-robot RViz windows (SLAM map, scan, fleet hypotheses and rendezvous
 path) are launched in both modes when `rviz:=true` (the default). Disable them
 with `rviz:=false` to keep only the lightweight 2D viewer. The generated RViz
@@ -108,8 +113,10 @@ same seed and obstacle count to reproduce the same map:
 ros2 launch ri_course_project simulation.launch.py seed:=42 obstacle_count:=18
 ```
 
-Change `seed` to generate a different layout. Obstacles are kept clear of the
-three initial robot positions and do not overlap one another.
+Change `seed` to generate a different layout. Spawn positions are checked
+against the resulting world before robots are started.
+The default WFC grid is 16 × 13 cells; override it with the `grid_width`
+and `grid_height` launch arguments.
 
 ## Robot movement
 

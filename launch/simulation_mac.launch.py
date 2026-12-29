@@ -16,6 +16,7 @@ from launch.conditions import IfCondition
 from launch.events import matches_action
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.logging import get_logger
+from launch.logging import get_logger
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import LifecycleNode, Node
 from launch_ros.event_handlers import OnStateTransition
@@ -24,6 +25,7 @@ from lifecycle_msgs.msg import Transition
 
 from ri_course_project.random_map import SPAWN_POSES
 from ri_course_project.map_generator.creat_map import generate_world
+from ri_course_project.planar_world import find_spawn_positions, load_world_file
 from ri_course_project.robot_model import configure_robot_model, sensor_frame_poses
 
 
@@ -110,6 +112,14 @@ def launch_setup(context, *args, **kwargs):
     map_directory.mkdir(parents=True, exist_ok=True)
     world = map_directory / f'collaborative_slam_seed_{seed}.sdf'
     world.write_text(generate_world('test', seed=seed), encoding='utf-8')
+    spawn_poses = find_spawn_positions(load_world_file(world), SPAWN_POSES)
+    for name, proposed, actual in zip(
+        ('robot_1', 'robot_2', 'robot_3'), SPAWN_POSES, spawn_poses, strict=True
+    ):
+        if proposed != actual:
+            get_logger('simulation_mac.launch').warning(
+                f'{name} spawn {proposed} is blocked; using {actual}'
+            )
 
     model_sdf = model_path.read_text(encoding='utf-8')
     sensor_poses = sensor_frame_poses(model_sdf)
@@ -142,7 +152,7 @@ def launch_setup(context, *args, **kwargs):
     explorers = []
     robot_names = ('robot_1', 'robot_2', 'robot_3')
 
-    for name, (x, y) in zip(robot_names, SPAWN_POSES, strict=True):
+    for name, (x, y) in zip(robot_names, spawn_poses, strict=True):
         robot_model = robot_models_directory / f'{name}_mac.sdf'
         robot_model.write_text(
             configure_robot_model(model_sdf, name), encoding='utf-8'
