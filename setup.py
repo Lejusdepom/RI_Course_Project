@@ -40,6 +40,7 @@ setup(
             'circle_driver = ri_course_project.circle_driver:main',
             'frontier_explorer = ri_course_project.frontier_explorer:main',
             'fleet_coordinator = ri_course_project.fleet_coordinator:main',
+            'bot_comm = ri_course_project.bot_comm:main',
             'odom_to_tf = ri_course_project.odom_to_tf:main',
             'planar_simulator = ri_course_project.planar_simulator:main',
             'planar_viewer = ri_course_project.planar_viewer:main',

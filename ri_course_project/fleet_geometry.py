@@ -1,15 +1,4 @@
-"""Geometry helpers for comparing and aligning independent robot maps.
-
-Each robot runs its own ``slam_toolbox`` instance, so every map lives in a
-different ``robot_N/map`` frame.  This module extracts straight wall segments
-from an occupancy grid and matches them across robots using descriptors that
-are invariant to translation and rotation.  The result is a rigid 2-D
-transform that maps one map frame onto another, which is exactly what is
-needed to draw a hypothesis and to plan a rendezvous.
-
-Only the standard scientific stack already used by the project is required
-(``numpy`` and ``opencv``); no extra SLAM or planning package is needed.
-"""
+"""Geometry helpers for comparing and aligning independent robot maps."""
 
 from __future__ import annotations
 
@@ -25,12 +14,10 @@ OCCUPIED_THRESHOLD = 50
 
 
 def wrap_pi(angle: float) -> float:
-    """Wrap an angle to ``(-pi, pi]``."""
     return math.atan2(math.sin(angle), math.cos(angle))
 
 
 def canonical_angle(angle: float) -> float:
-    """Angle of an *undirected* line, wrapped to ``[-pi/2, pi/2)``."""
     wrapped = wrap_pi(angle)
     if wrapped >= math.pi / 2:
         wrapped -= math.pi
@@ -41,8 +28,6 @@ def canonical_angle(angle: float) -> float:
 
 @dataclass(frozen=True)
 class Segment:
-    """A straight wall segment in map coordinates."""
-
     x1: float
     y1: float
     x2: float
@@ -66,8 +51,6 @@ class Segment:
 
 @dataclass(frozen=True)
 class Transform2D:
-    """Rigid transform ``p_out = R(angle) @ p_in + translation``."""
-
     angle: float
     tx: float
     ty: float
@@ -93,7 +76,6 @@ class Transform2D:
         return Transform2D(-self.angle, tx, ty)
 
     def compose(self, other: 'Transform2D') -> 'Transform2D':
-        """Return ``self ∘ other`` (apply ``other`` first, then ``self``)."""
         translation = self.apply(np.array([other.tx, other.ty]))
         return Transform2D(
             self.angle + other.angle,
@@ -119,7 +101,6 @@ def extract_segments(
     min_length: float = 0.35,
     max_segments: int = 30,
 ) -> list[Segment]:
-    """Extract straight occupied-wall segments from one occupancy grid."""
     data = _grid_array(grid)
     if data is None:
         return []
@@ -133,8 +114,6 @@ def extract_segments(
     if not occupied.any():
         return []
 
-    # Image row 0 is the top of the map, i.e. the largest world y.  A small
-    # dilation reconnects walls that the occupancy grid left dotted.
     image = cv2.flip(occupied, 0)
     image = cv2.dilate(image, np.ones((3, 3), np.uint8), iterations=1)
 
@@ -151,8 +130,6 @@ def extract_segments(
 
     segments: list[Segment] = []
     for x1, y1, x2, y2 in lines[:, 0, :]:
-        # cv2 image pixel -> world coordinates.  ``row`` is measured from the
-        # top of the flipped image, so flip it back into grid coordinates.
         wx1 = origin.x + (float(x1) + 0.5) * resolution
         wy1 = origin.y + (height - 1 - float(y1) + 0.5) * resolution
         wx2 = origin.x + (float(x2) + 0.5) * resolution
@@ -164,7 +141,6 @@ def extract_segments(
     if not segments:
         return []
 
-    # Merge near-duplicate Hough detections (same line, similar offset).
     segments.sort(key=lambda item: item.length, reverse=True)
     buckets: dict[tuple[int, int], Segment] = {}
     for segment in segments:
@@ -178,7 +154,6 @@ def extract_segments(
 
 
 def _pair_descriptors(segments: list[Segment]) -> tuple[np.ndarray, np.ndarray]:
-    """Relative pose of every ordered segment pair, in segment i's frame."""
     count = len(segments)
     descriptors = []
     indices = []
@@ -226,7 +201,6 @@ def _score_transform(
     angle_tolerance: float,
     length_tolerance: float,
 ) -> tuple[int, float, list[tuple[int, int]]]:
-    """How many segments of ``first`` are explained by transforming ``second``."""
     second_midpoints = np.asarray([segment.midpoint for segment in second])
     transformed = transform.apply(second_midpoints)
     second_angles = np.asarray([segment.angle for segment in second])
@@ -271,9 +245,6 @@ def _refine(
     sum_sin = 0.0
     sum_cos = 0.0
     for i, j in correspondences:
-        # Segment orientations are undirected, so refine the *residual*
-        # around the candidate instead of re-estimating from scratch (which
-        # could flip the whole map by 180 degrees).
         residual = canonical_angle(
             first[i].angle - second[j].angle - candidate.angle
         )
@@ -303,17 +274,6 @@ def estimate_transform(
     length_tolerance: float = 0.45,
     candidate_limit: int = 160,
 ) -> MatchResult | None:
-    """Find the rigid transform mapping ``second``'s map onto ``first``'s map.
-
-    Segment *pairs* are described by the relative pose of their midpoints in
-    the first segment's local frame.  Those descriptors do not change when a
-    whole map is translated or rotated, so identical wall layouts produce
-    near-identical descriptors.  Candidate transforms are then scored against
-    every segment, which rejects accidental single-segment matches.
-
-    Kept as a lightweight fallback; the coordinator uses :func:`align_maps`,
-    which scores against full maps rather than only matched segments.
-    """
     if len(first) < 2 or len(second) < 2:
         return None
 
@@ -411,7 +371,6 @@ def estimate_transform(
 
 
 def occupied_points(grid, max_points: int = 2000) -> np.ndarray:
-    """World coordinates of occupied cells, downsampled for visualisation."""
     data = _grid_array(grid)
     if data is None:
         return np.empty((0, 2))
@@ -435,13 +394,6 @@ def alignment_score(
     points: np.ndarray,
     radius: int = 1,
 ) -> tuple[float, int]:
-    """Fraction of transformed occupied points that land on known obstacles.
-
-    Points that fall into unknown cells of ``grid`` are ignored; only the
-    known part of the map is used.  The returned integer is the number of
-    points that could be evaluated, so the caller can require a minimum
-    amount of overlap before trusting a transform.
-    """
     data = _grid_array(grid)
     if data is None or len(points) == 0:
         return 0.0, 0
@@ -466,11 +418,8 @@ def alignment_score(
         if (patch >= OCCUPIED_THRESHOLD).any():
             hits += 1
         elif (patch >= 0).all():
-            # Known free space where the other map claims a wall: a strong
-            # indication that the transform is wrong.  Count it as a miss.
             pass
         else:
-            # Mostly unknown: the maps simply do not overlap here.
             continue
         known += 1
     if known == 0:
@@ -484,7 +433,6 @@ def _rasterize(
     resolution: float,
     shape: tuple[int, int],
 ) -> np.ndarray:
-    """Binary occupancy image of a point set on a fixed canvas."""
     image = np.zeros(shape, dtype=np.uint8)
     if len(points) == 0:
         return image
@@ -502,13 +450,6 @@ def _correlate_translation(
     second_points: np.ndarray,
     resolution: float,
 ) -> tuple[float, float]:
-    """Translation that best overlaps ``second_points`` onto ``first_points``.
-
-    Both point sets are expressed in the same frame (the second one already
-    rotated by the candidate angle).  A padded FFT cross-correlation finds
-    the shift with the most shared occupied cells, which is robust to the
-    dotted/noisy walls produced by independent SLAM runs.
-    """
     all_points = np.vstack((first_points, second_points))
     low = all_points.min(axis=0) - 1.0
     high = all_points.max(axis=0) + 1.0
@@ -552,19 +493,6 @@ def align_maps(
     resolution: float = 0.10,
     max_points: int = 1500,
 ) -> MatchResult | None:
-    """Register ``second_grid``'s map frame onto ``first_grid``'s map frame.
-
-    Unlike the segment-pair matcher, this scores a candidate transform against
-    *all* occupied cells of both maps, so an accidental match of a couple of
-    long walls (which is common in a rectangular world) cannot win.  The
-    pipeline is:
-
-    1. sweep candidate rotations (coarse, then refined around the best one);
-    2. find the translation for each rotation by FFT cross-correlation;
-    3. rank candidates by the fraction of the second map's walls that land on
-       the first map's walls;
-    4. refine the winner and compute segment correspondences for display.
-    """
     first_points = occupied_points(first_grid, max_points=max_points)
     second_points = occupied_points(second_grid, max_points=max_points)
     if len(first_points) < 10 or len(second_points) < 10:
@@ -609,9 +537,6 @@ def align_maps(
         recall, precision = score(transform)
         return recall, precision, tx, ty
 
-    # Coarse rotation sweep.  Some redundancy is intentional: the correlation
-    # peak of a wrong rotation can still look plausible, so every rotation is
-    # evaluated against the full map before refining.
     best: tuple[float, float, float, float, float] | None = None
     coarse_step = math.pi / 14.0
     coarse_angles = np.arange(-math.pi, math.pi, coarse_step)
@@ -630,7 +555,6 @@ def align_maps(
             best = (recall, precision, angle, tx, ty)
 
     recall, precision, angle, tx, ty = best
-    # Fine translation search around the correlation peak.
     for dx in np.linspace(-0.15, 0.15, 7):
         for dy in np.linspace(-0.15, 0.15, 7):
             candidate = Transform2D(angle, tx + float(dx), ty + float(dy))
@@ -689,7 +613,6 @@ def plan_path(
     allow_unknown: bool = False,
     max_expansions: int = 200_000,
 ) -> list[tuple[float, float]]:
-    """A* path between two map points, following free (or unknown) cells."""
     data = _grid_array(grid)
     if data is None:
         return []
@@ -703,7 +626,7 @@ def plan_path(
     if start_cell is None or goal_cell is None:
         return []
 
-    def nearest_free(cell: tuple[int, int], radius: int = 6) -> tuple[int, int] | None:
+    def nearest_free(cell: tuple[int, int], radius: int = 12) -> tuple[int, int] | None:
         row, col = cell
         if free[row, col]:
             return cell
@@ -753,7 +676,6 @@ def plan_path(
                 continue
             if not free[n_row, n_col]:
                 continue
-            # Do not cut through an occupied diagonal corner.
             if d_row and d_col:
                 if not free[row + d_row, col] or not free[row, col + d_col]:
                     continue
@@ -775,8 +697,6 @@ def plan_path(
     cells.reverse()
 
     points = [cell_to_world(grid, row, col) for row, col in cells]
-    # Drop intermediate points that are closer than 0.20 m to keep the path
-    # small without changing its shape.
     simplified = [points[0]]
     for point in points[1:-1]:
         if math.hypot(point[0] - simplified[-1][0], point[1] - simplified[-1][1]) >= 0.20:

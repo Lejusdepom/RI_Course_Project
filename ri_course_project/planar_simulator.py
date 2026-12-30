@@ -1,15 +1,4 @@
-"""Fast 2D kinematic simulator exposing the same ROS interface as Gazebo.
-
-This node publishes the exact same topics, frames, message types and
-simulation clock as the 3D Gazebo launch:
-
-* subscribes to ``/robot_N/cmd_vel`` (geometry_msgs/Twist)
-* publishes ``/robot_N/scan``, ``/robot_N/odom``, ``/robot_N/imu``
-* publishes ``/tf``, ``/tf_static`` and ``/clock``
-
-The world is read from the same generated SDF file as the 3D launch, so both
-visualizations share the exact same map for a given seed.
-"""
+"""Fast 2D kinematic simulator exposing the same ROS interface as Gazebo."""
 
 import math
 import time
@@ -152,12 +141,16 @@ class PlanarSimulator(Node):
 
         self._command_subscriptions = []
         self._scan_publishers = {}
+        self._scan_slam_publishers = {}
         self._odom_publishers = {}
         self._imu_publishers = {}
         self._world_pose_publishers = {}
         for robot in self.robots:
             self._scan_publishers[robot.name] = self.create_publisher(
                 LaserScan, scan_topic(robot.name), 10
+            )
+            self._scan_slam_publishers[robot.name] = self.create_publisher(
+                LaserScan, robot_topic(robot.name, 'scan_slam'), 10
             )
             self._odom_publishers[robot.name] = self.create_publisher(
                 Odometry, odom_topic(robot.name), 10
@@ -257,7 +250,6 @@ class PlanarSimulator(Node):
             remaining -= dt
 
     def _advance_max_speed(self) -> None:
-        """Advance as many fixed steps as fit in one wall-clock tick."""
         deadline = time.monotonic() + 1.0 / self.tick_rate
         while True:
             self._step_robots(self.step_size)
@@ -281,24 +273,46 @@ class PlanarSimulator(Node):
         self._clock_publisher.publish(message)
 
     def _publish_scans(self, stamp: Time) -> None:
-        for robot in self.robots:
-            message = LaserScan()
-            message.header.stamp = stamp
-            message.header.frame_id = scan_frame(robot.name)
-            message.angle_min = LIDAR_SPEC.angle_min
-            message.angle_max = LIDAR_SPEC.angle_max
-            message.angle_increment = LIDAR_SPEC.angle_increment
-            message.time_increment = (
-                1.0 / LIDAR_SPEC.update_rate / LIDAR_SPEC.samples
-            )
-            message.scan_time = 1.0 / LIDAR_SPEC.update_rate
-            message.range_min = LIDAR_SPEC.range_min
-            message.range_max = LIDAR_SPEC.range_max
-            message.ranges = [
+        positions = [(robot.x, robot.y) for robot in self.robots]
+        for index, robot in enumerate(self.robots):
+            others = [
+                positions[other_index]
+                for other_index in range(len(positions))
+                if other_index != index
+            ]
+
+            raw = LaserScan()
+            raw.header.stamp = stamp
+            raw.header.frame_id = scan_frame(robot.name)
+            raw.angle_min = LIDAR_SPEC.angle_min
+            raw.angle_max = LIDAR_SPEC.angle_max
+            raw.angle_increment = LIDAR_SPEC.angle_increment
+            raw.time_increment = 1.0 / LIDAR_SPEC.update_rate / LIDAR_SPEC.samples
+            raw.scan_time = 1.0 / LIDAR_SPEC.update_rate
+            raw.range_min = LIDAR_SPEC.range_min
+            raw.range_max = LIDAR_SPEC.range_max
+            raw.ranges = [
                 float(distance)
                 for distance in robot.laser_ranges(self.world, LIDAR_SPEC)
             ]
-            self._scan_publishers[robot.name].publish(message)
+            self._scan_publishers[robot.name].publish(raw)
+
+            filtered = LaserScan()
+            filtered.header = raw.header
+            filtered.angle_min = raw.angle_min
+            filtered.angle_max = raw.angle_max
+            filtered.angle_increment = raw.angle_increment
+            filtered.time_increment = raw.time_increment
+            filtered.scan_time = raw.scan_time
+            filtered.range_min = raw.range_min
+            filtered.range_max = raw.range_max
+            filtered.ranges = [
+                float(distance)
+                for distance in robot.laser_ranges_filtered(
+                    self.world, others, LIDAR_SPEC
+                )
+            ]
+            self._scan_slam_publishers[robot.name].publish(filtered)
 
     def _publish_odometry(self, stamp: Time) -> None:
         transforms = []

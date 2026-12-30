@@ -51,7 +51,6 @@ def _write_world(
     grid_height: int = GRID_HEIGHT,
     real_time_factor: float = 1.0,
 ) -> Path:
-    """Generate the shared SDF world file used by both 3D and 2D backends."""
     world_xml = generate_world(
         'test',
         seed=seed,
@@ -78,7 +77,6 @@ def _load_rviz_template() -> str:
 
 
 def _slam_node(name: str, params_file: str) -> LifecycleNode:
-    """One independent slam_toolbox instance, namespaced per robot."""
     return LifecycleNode(
         package='slam_toolbox',
         executable='async_slam_toolbox_node',
@@ -91,7 +89,7 @@ def _slam_node(name: str, params_file: str) -> LifecycleNode:
                 'odom_frame': f'{name}/odom',
                 'base_frame': f'{name}/base_footprint',
                 'map_frame': f'{name}/map',
-                'scan_topic': f'/{name}/scan',
+                'scan_topic': f'/{name}/scan_slam',
                 'map_update_interval': 1.0,
             },
         ],
@@ -104,7 +102,6 @@ def _slam_node(name: str, params_file: str) -> LifecycleNode:
 
 
 def _lifecycle_events(node: LifecycleNode) -> list:
-    """slam_toolbox is a lifecycle node: it must be configured then activated."""
     return [
         EmitEvent(event=ChangeState(
             lifecycle_node_matcher=matches_action(node),
@@ -164,7 +161,6 @@ def launch_setup(context, *args, **kwargs):
         LaunchConfiguration('drive_in_circles').perform(context).strip().lower()
     )
     if drive_in_circles_arg in ('', 'auto'):
-        # Both backends use the frontier explorers by default.
         drive_in_circles = False
     elif drive_in_circles_arg in ('true', '1', 'yes'):
         drive_in_circles = True
@@ -202,7 +198,6 @@ def launch_setup(context, *args, **kwargs):
             output='screen',
         )
 
-    # Controllers shared by both backends: identical nodes, topics and frames.
     slam_nodes = []
     explorers = []
     for name in robot_names:
@@ -231,7 +226,20 @@ def launch_setup(context, *args, **kwargs):
             'use_sim_time': True,
             'robot_names': list(robot_names),
             'world_name': 'collaborative_slam',
-            'remove_collided': True,
+            'remove_collided': visualization == '3d',
+            'process_period': 1.0,
+        }],
+        output='screen',
+    )
+
+    bot_comm = Node(
+        package='ri_course_project',
+        executable='bot_comm',
+        name='bot_comm',
+        parameters=[{
+            'use_sim_time': True,
+            'robot_names': list(robot_names),
+            'visibility_distance': 2.5,
         }],
         output='screen',
     )
@@ -240,9 +248,9 @@ def launch_setup(context, *args, **kwargs):
         *[action for node in slam_nodes for action in (node, *_lifecycle_events(node))],
         *explorers,
         *([coordinator] if with_reunion else []),
+        bot_comm,
     ]
 
-    # Per-robot RViz windows (map, scan, fleet markers, rendezvous path).
     rviz_directory = Path.home() / '.ros' / 'ri_course_project' / 'rviz'
     rviz_directory.mkdir(parents=True, exist_ok=True)
     rviz_template = _load_rviz_template()
@@ -310,8 +318,6 @@ def launch_setup(context, *args, **kwargs):
         LaunchConfiguration('headless').perform(context).lower() == 'true'
     )
     if is_wsl and render_engine.lower() == 'ogre':
-        # WSLg's OpenGL/D3D12 stack segfaults in glXChooseFBConfig with the
-        # legacy OGRE renderer; keep the default (ogre2) on WSL.
         get_logger('simulation.launch').warning(
             'render_engine:=ogre crashes on WSLg; ignoring it and using the default'
         )

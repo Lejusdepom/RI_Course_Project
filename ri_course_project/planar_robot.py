@@ -119,6 +119,44 @@ class PlanarRobot(RobotInterface):
             lidar.range_min,
         )
 
+    def laser_ranges_filtered(
+        self,
+        world,
+        other_robots: list[tuple[float, float]],
+        lidar: LidarSpec = LIDAR_SPEC,
+        bot_radius: float = 0.18,
+        margin: float = 0.05,
+    ) -> list[float]:
+        """Comme laser_ranges, mais ignore les autres robots (pour SLAM).
+
+        Un rayon qui touche un disque de rayon ``bot_radius + margin`` autour
+        d'un autre bot est remplacé par ``inf``.
+        """
+        ranges = self.laser_ranges(world, lidar)
+        if not other_robots:
+            return ranges
+
+        origin_x, origin_y = self.sensor_origin()
+        angles = [self.yaw + angle for angle in lidar.angles()]
+        effective_radius = bot_radius + margin
+
+        for index, angle in enumerate(angles):
+            if not math.isfinite(ranges[index]):
+                continue
+            dx = math.cos(angle)
+            dy = math.sin(angle)
+            for bx, by in other_robots:
+                rel_x = bx - origin_x
+                rel_y = by - origin_y
+                proj = rel_x * dx + rel_y * dy
+                if proj < 0.0 or proj > ranges[index]:
+                    continue
+                perp = abs(rel_x * dy - rel_y * dx)
+                if perp <= effective_radius:
+                    ranges[index] = math.inf
+                    break
+        return ranges
+
 
 def _normalize_angle(angle: float) -> float:
     return math.atan2(math.sin(angle), math.cos(angle))

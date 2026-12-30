@@ -1,11 +1,6 @@
-"""Lightweight 2D visualization of the planar simulation.
+"""Lightweight 2D visualization of the planar simulation."""
 
-Displays the static world, each robot's pose/heading and its latest lidar
-scan.  It only subscribes to the standard ROS interface (``/robot_N/odom``
-and ``/robot_N/scan``), so it can also display data produced by the 3D
-Gazebo backend.
-"""
-
+import json
 import math
 import time
 
@@ -16,6 +11,7 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import LaserScan
+from std_msgs.msg import Bool, String
 
 from ri_course_project.planar_world import PlanarWorld, load_world_file
 from ri_course_project.robot_interface import (
@@ -46,6 +42,10 @@ class PlanarViewer(Node):
         self._scan_offsets = {
             name: sensor_xy_offset('base_scan') for name in self.robot_names
         }
+        self._visible: dict[str, set[str]] = {
+            name: set() for name in self.robot_names
+        }
+        self._meeting = False
 
         scan_qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT)
         self._subscriptions = []
@@ -66,6 +66,10 @@ class PlanarViewer(Node):
                     scan_qos,
                 )
             )
+        self.create_subscription(
+            String, '/fleet/visibility', self._on_visibility, 10
+        )
+        self.create_subscription(Bool, '/fleet/meeting', self._on_meeting, 10)
 
         self._setup_figure()
         self._last_render = 0.0
@@ -107,6 +111,18 @@ class PlanarViewer(Node):
             float(message.angle_increment),
         )
 
+    def _on_visibility(self, msg: String) -> None:
+        try:
+            graph = json.loads(msg.data)
+        except Exception:
+            return
+        self._visible = {
+            name: set(graph.get(name, [])) for name in self.robot_names
+        }
+
+    def _on_meeting(self, msg: Bool) -> None:
+        self._meeting = bool(msg.data)
+
     def _setup_figure(self) -> None:
         plt.ion()
         self._figure, self._axes = plt.subplots(figsize=(10, 8))
@@ -137,11 +153,17 @@ class PlanarViewer(Node):
             self._axes.set_xlim(-6.0, 6.0)
             self._axes.set_ylim(-5.0, 5.0)
 
+        self._meeting_text = self._axes.text(
+            0.02, 0.98, '', transform=self._axes.transAxes,
+            color='#ffcc00', fontsize=11, va='top', zorder=10,
+        )
+
         colormap = plt.get_cmap('tab10')
         self._scan_lines = {}
         self._robot_markers = {}
         self._heading_lines = {}
         self._labels = {}
+        self._visibility_lines = {}
         for index, name in enumerate(self.robot_names):
             color = colormap(index % 10)
             self._scan_lines[name], = self._axes.plot(
@@ -172,6 +194,14 @@ class PlanarViewer(Node):
             self._labels[name] = self._axes.text(
                 0.0, 0.0, name, color=color, fontsize=9, zorder=5
             )
+
+        for i, first in enumerate(self.robot_names):
+            for second in self.robot_names[i + 1:]:
+                line, = self._axes.plot(
+                    [], [], linestyle='--', linewidth=1.2,
+                    color='#66ff99', alpha=0.7, zorder=2,
+                )
+                self._visibility_lines[(first, second)] = line
 
         self._axes.legend(
             loc='upper right',
@@ -221,8 +251,26 @@ class PlanarViewer(Node):
                 points_y.append(sensor_y + distance * math.sin(angle))
             self._scan_lines[name].set_data(points_x, points_y)
 
-        self._figure.canvas.draw_idle()
-        self._figure.canvas.flush_events()
+        for (first, second), line in self._visibility_lines.items():
+            p1 = self._odom_states.get(first)
+            p2 = self._odom_states.get(second)
+            if p1 is None or p2 is None:
+                line.set_data([], [])
+                continue
+            if second in self._visible.get(first, set()):
+                line.set_data([p1[0], p2[0]], [p1[1], p2[1]])
+            else:
+                line.set_data([], [])
+
+        self._meeting_text.set_text('MEETING ✔' if self._meeting else '')
+
+        try:
+            self._figure.canvas.draw_idle()
+            self._figure.canvas.flush_events()
+        except KeyboardInterrupt:
+            raise
+        except Exception:
+            pass
 
     def is_open(self) -> bool:
         return plt.fignum_exists(self._figure.number)
@@ -239,7 +287,10 @@ def main(args: list[str] | None = None) -> None:
         pass
     finally:
         plt.close('all')
-        node.destroy_node()
+        try:
+            node.destroy_node()
+        except Exception:
+            pass
         if rclpy.ok():
             rclpy.shutdown()
 

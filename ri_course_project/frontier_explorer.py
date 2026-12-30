@@ -1,13 +1,7 @@
-"""Autonomous frontier-exploration driver for one robot.
-
-Each instance works on its own ``slam_toolbox`` occupancy grid: it detects
-frontiers (known free cells bordering unknown space), clusters them, picks the
-most promising one and drives the robot towards it using a reactive potential
-field built from the laser scan.  No global planner is required, so it runs on
-top of the already installed ``slam_toolbox`` only.
-"""
+"""Autonomous frontier-exploration driver for one robot."""
 
 import math
+import time
 from collections import deque
 
 import numpy as np
@@ -35,7 +29,6 @@ def frontier_clusters(
     grid: OccupancyGrid,
     min_size: int = MIN_FRONTIER_CELLS,
 ) -> list[np.ndarray]:
-    """Return frontier clusters as arrays of ``(map_x, map_y)`` points."""
     width = grid.info.width
     height = grid.info.height
     if width == 0 or height == 0 or len(grid.data) != width * height:
@@ -92,7 +85,6 @@ def choose_frontier(
     forbidden: tuple[np.ndarray, ...] = (),
     min_distance: float = 0.0,
 ) -> tuple[np.ndarray, float] | None:
-    """Pick the frontier cell with the best size/distance trade-off."""
     best = None
     best_score = -math.inf
     for points in clusters:
@@ -101,8 +93,6 @@ def choose_frontier(
         )
         eligible = points[distances_to_robot >= min_distance]
         if eligible.size == 0:
-            # Tiny mapped bubble: still push towards its far edge instead of
-            # declaring the exploration finished.
             goal = points[int(np.argmax(distances_to_robot))]
         else:
             centroid = eligible.mean(axis=0)
@@ -115,7 +105,6 @@ def choose_frontier(
         ):
             continue
         distance = math.hypot(goal[0] - robot_x, goal[1] - robot_y)
-        # Favour large frontiers, but avoid travelling across the whole map.
         score = len(points) / (1.0 + 0.3 * distance)
         if score > best_score:
             best_score = score
@@ -171,6 +160,9 @@ class FrontierExplorer(Node):
         self._last_angular = 0.0
         self._avoid_until = 0.0
         self._avoid_direction = 1.0
+        self._meeting = False
+        self._waiting = False
+        self._last_goal_update = 0.0
 
         map_qos = QoSProfile(
             depth=1,
@@ -190,13 +182,17 @@ class FrontierExplorer(Node):
         self.create_subscription(
             PathMessage, 'reunion_path', self._on_reunion_path, 10
         )
+        self.create_subscription(Bool, '/fleet/meeting', self._on_meeting, 10)
+        self.create_subscription(
+            Bool, 'reunion_wait', self._on_reunion_wait, 10
+        )
         self._cmd_pub = self.create_publisher(Twist, cmd_topic, 10)
 
         self._tf_buffer = Buffer()
         self._tf_listener = TransformListener(self._tf_buffer, self)
 
         self.create_timer(0.1, self._control)
-        self.create_timer(1.0, self._update_goal)
+        self.create_timer(0.5, self._update_goal_tick)
         self.create_timer(1.0, self._watchdog)
 
         self.get_logger().info(
@@ -204,7 +200,6 @@ class FrontierExplorer(Node):
             f'(map={self._map_frame}, base={self._base_frame})'
         )
 
-    # ---------------------------------------------------------------- callbacks
     def _on_map(self, msg: OccupancyGrid) -> None:
         self._grid = msg
 
@@ -219,10 +214,32 @@ class FrontierExplorer(Node):
             self._reunion_index = 0
             self._goal = None
             self._goal_since = None
+            self._waiting = False
             self._stop()
             self.get_logger().warning(
                 'Robot deactivated (collision arbitration); stopping'
             )
+
+    def _on_meeting(self, msg: Bool) -> None:
+        if msg.data and not self._meeting:
+            self.get_logger().info('MEETING reçu : arrêt de l\'exploration')
+            self._meeting = True
+            self._goal = None
+            self._goal_since = None
+            self._reunion_active = False
+            self._reunion_poses = []
+            self._waiting = False
+            self._stop()
+        elif not msg.data and self._meeting:
+            self._meeting = False
+
+    def _on_reunion_wait(self, msg: Bool) -> None:
+        self._waiting = bool(msg.data)
+        if self._waiting:
+            self._goal = None
+            self._goal_since = None
+            self._stop()
+            self.get_logger().info('En attente du partenaire de rendez-vous')
 
     def _on_reunion_path(self, msg: PathMessage) -> None:
         poses = list(msg.poses)
@@ -237,13 +254,12 @@ class FrontierExplorer(Node):
             self._stop()
             return
 
+        self._waiting = False
         self._reunion_poses = poses
         self._reunion_active = True
         self._goal = None
         self._goal_since = None
 
-        # The coordinator republishes the same path regularly.  Do not restart
-        # from waypoint 0 each time: resume at the closest waypoint instead.
         pose = self._robot_pose()
         if pose is None:
             self._reunion_index = 0
@@ -263,7 +279,6 @@ class FrontierExplorer(Node):
         )
 
     def _advance_reunion(self, pose: tuple[float, float, float]) -> None:
-        """Move the current goal to the next rendezvous waypoint."""
         while self._reunion_index < len(self._reunion_poses):
             waypoint = self._reunion_poses[self._reunion_index].pose.position
             if math.hypot(waypoint.x - pose[0], waypoint.y - pose[1]) >= self._goal_tolerance:
@@ -282,10 +297,13 @@ class FrontierExplorer(Node):
 
         waypoint = self._reunion_poses[self._reunion_index].pose.position
         self._goal = np.array([waypoint.x, waypoint.y])
-        self._goal_since = self._now()
+        self._goal_since = self._wall_now()
 
     def _now(self) -> float:
         return self.get_clock().now().nanoseconds / 1e9
+
+    def _wall_now(self) -> float:
+        return time.monotonic()
 
     def _robot_pose(self) -> tuple[float, float, float] | None:
         try:
@@ -306,16 +324,22 @@ class FrontierExplorer(Node):
         )
         return translation.x, translation.y, yaw
 
-    # ------------------------------------------------------------ goal planning
+    def _update_goal_tick(self) -> None:
+        now = self._wall_now()
+        if now - self._last_goal_update < 1.0:
+            return
+        self._last_goal_update = now
+        self._update_goal()
+
     def _update_goal(self) -> None:
-        if self._grid is None or not self._active:
+        if self._grid is None or not self._active or self._meeting or self._waiting:
             return
         if self._reunion_active:
             pose = self._robot_pose()
             if pose is not None:
                 self._advance_reunion(pose)
             return
-        now = self._now()
+        now = self._wall_now()
         self._recent_goals = [
             entry for entry in self._recent_goals if now - entry[0] <= 5.0
         ]
@@ -341,8 +365,6 @@ class FrontierExplorer(Node):
             min_distance=min_distance,
         )
         if choice is None:
-            # Retry ignoring the blacklist before declaring victory: otherwise
-            # one temporarily forbidden frontier freezes the whole exploration.
             choice = choose_frontier(
                 clusters, pose[0], pose[1],
                 min_distance=min_distance,
@@ -369,16 +391,14 @@ class FrontierExplorer(Node):
 
     def _remember_goal(self) -> None:
         if self._goal is not None:
-            self._recent_goals.append((self._now(), self._goal.copy()))
+            self._recent_goals.append((self._wall_now(), self._goal.copy()))
 
     def _clear_goal(self) -> None:
         self._goal = None
         self._goal_since = None
         self._last_motion = []
 
-    # ------------------------------------------------------------------ control
     def _angle_clearance(self, low: float, high: float) -> float:
-        """Smallest range within a [low, high] radian sector, inf if empty."""
         if self._scan is None or not self._scan.ranges:
             return math.inf
         ranges = np.asarray(self._scan.ranges, dtype=float)
@@ -386,9 +406,6 @@ class FrontierExplorer(Node):
             np.arange(ranges.size, dtype=float) * self._scan.angle_increment
             + self._scan.angle_min
         )
-        # Some TurtleBot3 laser drivers report [0, 2*pi) instead of
-        # [-pi, pi). Normalise so sectors on both sides are evaluated; with
-        # the raw angles the right-hand sector was always empty (inf).
         angles = (angles + math.pi) % (2.0 * math.pi) - math.pi
         in_sector = (angles >= low) & (angles <= high)
         valid = np.isfinite(ranges) & (ranges > 0.05) & in_sector
@@ -397,7 +414,7 @@ class FrontierExplorer(Node):
         return float(np.min(ranges[valid]))
 
     def _control(self) -> None:
-        if not self._active:
+        if not self._active or self._meeting or self._waiting:
             self._stop()
             return
         if self._reunion_active:
@@ -406,9 +423,8 @@ class FrontierExplorer(Node):
                 self._advance_reunion(pose)
                 if not self._reunion_active:
                     return
-        now = self._now()
+        now = self._wall_now()
         if now < self._recover_until:
-            # Short recovery manoeuvre: back off while turning.
             command = Twist()
             command.linear.x = -0.08
             command.angular.z = self._max_angular
@@ -445,9 +461,6 @@ class FrontierExplorer(Node):
         right = self._angle_clearance(-1.3, -0.5)
 
         command = Twist()
-        # Committed avoidance: once an obstacle is close in front, keep
-        # steering towards the open side for a short while instead of
-        # flip-flopping between "avoid" and "seek goal" every control cycle.
         avoiding = now < self._avoid_until
         if front < 0.45:
             if (
@@ -467,10 +480,6 @@ class FrontierExplorer(Node):
 
         if avoiding:
             command.angular.z = self._avoid_direction * self._max_angular
-            # Creep forward along the gap so the robot actually goes around
-            # the obstacle instead of spinning on the spot.  If it is boxed
-            # in (front and both sides blocked) back out instead, otherwise it
-            # would rotate forever in the pocket.
             if front < 0.35 and left < 0.55 and right < 0.55:
                 command.linear.x = -0.08
             elif front > 0.40:
@@ -478,8 +487,6 @@ class FrontierExplorer(Node):
             else:
                 command.linear.x = 0.0
         else:
-            # Always arc forward while steering.  Turning in place whenever
-            # the goal is behind used to leave the robot stuck in place.
             self._last_turn_direction = 0.0
             command.angular.z = max(
                 -self._max_angular,
@@ -503,9 +510,6 @@ class FrontierExplorer(Node):
                 f'pose=({robot_x:+.2f},{robot_y:+.2f},{robot_yaw:+.2f})'
             )
 
-    def _front_clearance(self) -> float:
-        return self._angle_clearance(-0.6, 0.6)
-
     def _stop(self) -> None:
         self._last_angular = 0.0
         if not self._moving:
@@ -513,9 +517,8 @@ class FrontierExplorer(Node):
         self._cmd_pub.publish(Twist())
         self._moving = False
 
-    # ----------------------------------------------------------------- watchdog
     def _watchdog(self) -> None:
-        if not self._active or self._reunion_active:
+        if not self._active or self._reunion_active or self._meeting or self._waiting:
             return
         if self._goal is None:
             return
@@ -523,9 +526,7 @@ class FrontierExplorer(Node):
         if pose is None:
             return
 
-        now = self._now()
-        # Actively rotating towards a goal is progress too, even though the
-        # position barely changes; do not call that "stuck".
+        now = self._wall_now()
         if abs(self._last_angular) > 0.10:
             self._last_motion = [(now, pose[0], pose[1])]
             return
@@ -540,7 +541,6 @@ class FrontierExplorer(Node):
         displacement = math.hypot(pose[0] - first[1], pose[1] - first[2])
         if displacement < 0.12:
             if now >= self._recover_until:
-                # First try a short reverse + turn instead of giving up.
                 self.get_logger().warning(
                     'Robot is stuck, trying a recovery manoeuvre'
                 )
@@ -564,7 +564,8 @@ def main(args: list[str] | None = None) -> None:
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':
