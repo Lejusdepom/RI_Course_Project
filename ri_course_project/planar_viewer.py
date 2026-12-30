@@ -294,7 +294,7 @@ class PlanarViewer(Node):
 
         self._meeting_text.set_text('MEETING ✔' if self._meeting else '')
         self._met_text.set_text(
-            'Rencontrés: ' + ', '.join(sorted(self._met_pairs))
+            'Met pairs: ' + ', '.join(sorted(self._met_pairs))
             if self._met_pairs else ''
         )
 

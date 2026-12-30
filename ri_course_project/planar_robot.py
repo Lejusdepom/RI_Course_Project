@@ -127,10 +127,10 @@ class PlanarRobot(RobotInterface):
         bot_radius: float = 0.18,
         margin: float = 0.05,
     ) -> list[float]:
-        """Comme laser_ranges, mais ignore les autres robots (pour SLAM).
+        """Like laser_ranges, but ignores other robots (for SLAM).
 
-        Un rayon qui touche un disque de rayon ``bot_radius + margin`` autour
-        d'un autre bot est remplacé par ``inf``.
+        A ray that hits a disk of radius ``bot_radius + margin`` around
+        another robot is replaced with ``inf``.
         """
         ranges = self.laser_ranges(world, lidar)
         if not other_robots:

@@ -222,7 +222,7 @@ class FrontierExplorer(Node):
 
     def _on_meeting(self, msg: Bool) -> None:
         if msg.data and not self._meeting:
-            self.get_logger().info('MEETING reçu : arrêt de l\'exploration')
+            self.get_logger().info('MEETING received: stopping exploration')
             self._meeting = True
             self._goal = None
             self._goal_since = None
@@ -232,7 +232,7 @@ class FrontierExplorer(Node):
             self._stop()
         elif not msg.data and self._meeting:
             self._meeting = False
-            self.get_logger().info('MEETING annulé : reprise de l\'exploration')
+            self.get_logger().info('MEETING cancelled: resuming exploration')
 
     def _on_reunion_wait(self, msg: Bool) -> None:
         self._waiting = bool(msg.data)
@@ -240,9 +240,9 @@ class FrontierExplorer(Node):
             self._goal = None
             self._goal_since = None
             self._stop()
-            self.get_logger().info('En attente du partenaire de rendez-vous')
+            self.get_logger().info('Waiting for rendezvous partner')
         else:
-            self.get_logger().info('Reprise après attente du partenaire')
+            self.get_logger().info('Resuming after waiting for partner')
 
     def _on_reunion_path(self, msg: PathMessage) -> None:
         poses = list(msg.poses)

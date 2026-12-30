@@ -1,4 +1,4 @@
-"""Communication inter-bots : visibilité mutuelle, rencontres et signal de meeting."""
+"""Inter-robot communication: mutual visibility, meetings, and meeting signal."""
 
 import json
 import math
@@ -118,14 +118,14 @@ class BotComm(Node):
         for pair in new_met:
             if pair not in self._met_pairs:
                 self.get_logger().info(
-                    f'Rencontre physique : {pair[0]}<->{pair[1]}'
+                    f'Physical meeting: {pair[0]}<->{pair[1]}'
                 )
                 self._met_pairs.add(pair)
 
         for name in names:
             if new_visible[name] != self._visible[name]:
                 self.get_logger().info(
-                    f'{name} voit : {sorted(new_visible[name]) or "personne"}'
+                    f'{name} sees: {sorted(new_visible[name]) or "none"}'
                 )
         self._visible = new_visible
 
@@ -148,12 +148,12 @@ class BotComm(Node):
             meeting = self._is_connected()
         if meeting and not self._meeting_published:
             self.get_logger().info(
-                f'MEETING déclenché : graphe connexe '
-                f'({len(self._met_pairs)} paires rencontrées)'
+                f'MEETING triggered: connected graph '
+                f'({len(self._met_pairs)} met pairs)'
             )
             self._meeting_published = True
         elif not meeting and self._meeting_published:
-            self.get_logger().info('MEETING annulé')
+            self.get_logger().info('MEETING cancelled')
             self._meeting_published = False
         self._meeting_pub.publish(Bool(data=meeting))
 

@@ -181,7 +181,7 @@ class FleetCoordinator(Node):
                 self._wait_publishers[first].publish(Bool(data=False))
                 self._wait_publishers[second].publish(Bool(data=False))
             self.get_logger().info(
-                'MEETING: arrêt des rendez-vous et de la coordination'
+                'MEETING: stopping rendezvous and coordination'
             )
 
     def _now(self) -> float:
@@ -235,9 +235,9 @@ class FleetCoordinator(Node):
                 if pair not in self._completed_pairs:
                     self._completed_pairs.add(pair)
                     self.get_logger().info(
-                        f'Rencontre terminée : {first}<->{second} '
-                        f'à {distance:.2f} m, séparation et reprise '
-                        'de l\'exploration'
+                        f'Rendezvous complete: {first}<->{second} '
+                        f'at {distance:.2f} m; separating and resuming '
+                        'exploration'
                     )
                 self._reunion_paths.pop((first, second), None)
                 self._reunion_deadlines.pop((first, second), None)
@@ -339,7 +339,7 @@ class FleetCoordinator(Node):
 
         if not path_first and not path_second:
             self.get_logger().warning(
-                f'{first}<->{second} visibles mais aucun chemin'
+                f'{first}<->{second} are visible, but neither has a path'
             )
             return
 
@@ -350,7 +350,7 @@ class FleetCoordinator(Node):
         self._wait_publishers[first].publish(Bool(data=not path_first))
         self._wait_publishers[second].publish(Bool(data=not path_second))
         self.get_logger().info(
-            f'Ralliement direct {first}<->{second} : '
+            f'Direct rendezvous {first}<->{second}: '
             f'{len(path_first)}/{len(path_second)} waypoints'
         )
 
