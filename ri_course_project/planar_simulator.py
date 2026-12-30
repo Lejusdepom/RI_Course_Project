@@ -98,6 +98,7 @@ class PlanarSimulator(Node):
         self.odom_rate = self._positive_float('odom_rate', 30.0)
         self.imu_rate = self._positive_float('imu_rate', 100.0)
         self.max_speed = bool(self.declare_parameter('max_speed', False).value)
+        self.substeps = int(self.declare_parameter('substeps', 1).value)
 
         if len(self.robot_names) > len(SPAWN_POSES):
             raise ValueError(
@@ -187,7 +188,8 @@ class PlanarSimulator(Node):
             'Planar simulator ready for '
             f'{", ".join(self.robot_names)} in {self.world_file} '
             f'({len(self.world.boxes)} static boxes, '
-            f'time_scale={self.time_scale}, max_speed={self.max_speed})'
+            f'time_scale={self.time_scale}, max_speed={self.max_speed}, '
+            f'substeps={self.substeps})'
         )
 
     def _read_robot_names(self) -> list[str]:
@@ -221,7 +223,7 @@ class PlanarSimulator(Node):
         if self.max_speed:
             self._advance_max_speed()
         else:
-            self._advance(self.time_scale / self.tick_rate)
+            self._advance(self.time_scale * self.substeps / self.tick_rate)
 
         stamp = time_message(self._sim_time)
         self._publish_clock(stamp)
@@ -252,7 +254,8 @@ class PlanarSimulator(Node):
     def _advance_max_speed(self) -> None:
         deadline = time.monotonic() + 1.0 / self.tick_rate
         while True:
-            self._step_robots(self.step_size)
+            for _ in range(self.substeps):
+                self._step_robots(self.step_size)
             if time.monotonic() >= deadline:
                 break
 

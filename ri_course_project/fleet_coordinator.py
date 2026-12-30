@@ -57,6 +57,12 @@ class FleetCoordinator(Node):
         self._world_name = str(
             self.declare_parameter('world_name', 'collaborative_slam').value
         )
+        self._met_distance = float(
+            self.declare_parameter('met_distance', 0.9).value
+        )
+        self._met_cooldown = float(
+            self.declare_parameter('met_cooldown', 5.0).value
+        )
 
         self._maps: dict[str, OccupancyGrid] = {}
         self._world_pose: dict[str, tuple[float, float, float]] = {}
@@ -69,8 +75,11 @@ class FleetCoordinator(Node):
         self._visible: dict[str, set[str]] = {
             name: set() for name in self._robot_names
         }
+        self._completed_pairs: set[tuple[str, str]] = set()
+        self._met_cooldown_until: dict[tuple[str, str], float] = {}
         self._retired: dict[str, str] = {}
         self._last_analyze = 0.0
+        self._meeting = False
 
         self._tf_buffer = Buffer()
         self._tf_listener = TransformListener(self._tf_buffer, self)
@@ -126,6 +135,9 @@ class FleetCoordinator(Node):
         self.create_subscription(
             String, '/fleet/visibility', self._on_visibility, 10
         )
+        self.create_subscription(
+            Bool, '/fleet/meeting', self._on_meeting, 10
+        )
 
         self.create_timer(0.5, self._arbitrate)
         self.create_timer(0.5, self._analyze_tick)
@@ -158,6 +170,20 @@ class FleetCoordinator(Node):
             name: set(graph.get(name, [])) for name in self._robot_names
         }
 
+    def _on_meeting(self, msg: Bool) -> None:
+        self._meeting = bool(msg.data)
+        if self._meeting:
+            for (first, second) in list(self._reunion_paths):
+                self._reunion_paths.pop((first, second), None)
+                self._reunion_deadlines.pop((first, second), None)
+                self._publish_path(first, [], clear=True)
+                self._publish_path(second, [], clear=True)
+                self._wait_publishers[first].publish(Bool(data=False))
+                self._wait_publishers[second].publish(Bool(data=False))
+            self.get_logger().info(
+                'MEETING: arrêt des rendez-vous et de la coordination'
+            )
+
     def _now(self) -> float:
         return self.get_clock().now().nanoseconds / 1e9
 
@@ -182,14 +208,50 @@ class FleetCoordinator(Node):
         )
         return float(translation.x), float(translation.y), yaw
 
+    def _pair_key(self, first: str, second: str) -> tuple[str, str]:
+        return (first, second) if first < second else (second, first)
+
     def _analyze_tick(self) -> None:
+        if self._meeting:
+            return
         now = self._wall_now()
         if now - self._last_analyze < self._process_period:
             return
         self._last_analyze = now
         self._analyze()
 
+    def _check_met(self) -> None:
+        for (first, second) in list(self._reunion_paths):
+            first_pose = self._world_pose.get(first)
+            second_pose = self._world_pose.get(second)
+            if first_pose is None or second_pose is None:
+                continue
+            distance = math.hypot(
+                first_pose[0] - second_pose[0],
+                first_pose[1] - second_pose[1],
+            )
+            if distance <= self._met_distance:
+                pair = self._pair_key(first, second)
+                if pair not in self._completed_pairs:
+                    self._completed_pairs.add(pair)
+                    self.get_logger().info(
+                        f'Rencontre terminée : {first}<->{second} '
+                        f'à {distance:.2f} m, séparation et reprise '
+                        'de l\'exploration'
+                    )
+                self._reunion_paths.pop((first, second), None)
+                self._reunion_deadlines.pop((first, second), None)
+                self._publish_path(first, [], clear=True)
+                self._publish_path(second, [], clear=True)
+                self._wait_publishers[first].publish(Bool(data=False))
+                self._wait_publishers[second].publish(Bool(data=False))
+                self._collision_counts[(first, second)] = 0
+                self._met_cooldown_until[pair] = (
+                    self._wall_now() + self._met_cooldown
+                )
+
     def _analyze(self) -> None:
+        self._check_met()
         active = [name for name in self._robot_names if self._active[name]]
         for index, first in enumerate(active):
             for second in active[index + 1:]:
@@ -221,6 +283,8 @@ class FleetCoordinator(Node):
     def _analyze_pair(self, first: str, second: str) -> None:
         key = (first, second)
         if key in self._reunion_paths:
+            return
+        if self._pair_key(first, second) in self._completed_pairs:
             return
         if second not in self._visible.get(first, set()):
             return
@@ -359,10 +423,17 @@ class FleetCoordinator(Node):
         self._path_publishers[name].publish(message)
 
     def _arbitrate(self) -> None:
+        if self._meeting:
+            return
+        now = self._wall_now()
         active = [name for name in self._robot_names if self._active[name]]
         for index, first in enumerate(active):
             for second in active[index + 1:]:
-                if (first, second) in self._reunion_paths:
+                key = (first, second)
+                if key in self._reunion_paths:
+                    continue
+                pair = self._pair_key(first, second)
+                if now < self._met_cooldown_until.get(pair, 0.0):
                     continue
                 first_pose = self._world_pose.get(first)
                 second_pose = self._world_pose.get(second)
@@ -372,7 +443,6 @@ class FleetCoordinator(Node):
                     first_pose[0] - second_pose[0],
                     first_pose[1] - second_pose[1],
                 )
-                key = (first, second)
                 if distance > self._collision_distance:
                     self._collision_counts[key] = 0
                     continue

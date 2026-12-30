@@ -1,4 +1,4 @@
-"""Communication inter-bots : visibilité mutuelle et signal de meeting."""
+"""Communication inter-bots : visibilité mutuelle, rencontres et signal de meeting."""
 
 import json
 import math
@@ -21,16 +21,20 @@ class BotComm(Node):
             ).value
         ]
         self._visibility_distance = float(
-            self.declare_parameter('visibility_distance', 3.0).value
+            self.declare_parameter('visibility_distance', 2.5).value
         )
-        self._meeting_min_pairs = int(
-            self.declare_parameter('meeting_min_pairs', 0).value
+        self._met_distance = float(
+            self.declare_parameter('met_distance', 0.9).value
+        )
+        self._require_all_pairs = bool(
+            self.declare_parameter('require_all_pairs', False).value
         )
 
         self._poses: dict[str, tuple[float, float, float]] = {}
         self._visible: dict[str, set[str]] = {
             name: set() for name in self._robot_names
         }
+        self._met_pairs: set[tuple[str, str]] = set()
         self._meeting_published = False
 
         for name in self._robot_names:
@@ -45,6 +49,9 @@ class BotComm(Node):
             String, '/fleet/visibility', 10
         )
         self._meeting_pub = self.create_publisher(Bool, '/fleet/meeting', 10)
+        self._met_pairs_pub = self.create_publisher(
+            String, '/fleet/met_pairs', 10
+        )
         self._per_robot_pubs = {
             name: self.create_publisher(
                 String, robot_topic(name, 'visible_bots'), 10
@@ -70,12 +77,33 @@ class BotComm(Node):
             yaw,
         )
 
+    def _pair_key(self, first: str, second: str) -> tuple[str, str]:
+        return (first, second) if first < second else (second, first)
+
+    def _is_connected(self) -> bool:
+        if len(self._robot_names) <= 1:
+            return True
+        adjacency = {name: set() for name in self._robot_names}
+        for first, second in self._met_pairs:
+            adjacency[first].add(second)
+            adjacency[second].add(first)
+        visited = set()
+        stack = [self._robot_names[0]]
+        while stack:
+            node = stack.pop()
+            if node in visited:
+                continue
+            visited.add(node)
+            stack.extend(adjacency[node] - visited)
+        return len(visited) == len(self._robot_names)
+
     def _update_visibility(self) -> None:
         if len(self._poses) < len(self._robot_names):
             return
 
         names = self._robot_names
         new_visible = {name: set() for name in names}
+        new_met: set[tuple[str, str]] = set()
         for i, first in enumerate(names):
             for second in names[i + 1:]:
                 x1, y1, _ = self._poses[first]
@@ -84,6 +112,15 @@ class BotComm(Node):
                 if distance <= self._visibility_distance:
                     new_visible[first].add(second)
                     new_visible[second].add(first)
+                if distance <= self._met_distance:
+                    new_met.add(self._pair_key(first, second))
+
+        for pair in new_met:
+            if pair not in self._met_pairs:
+                self.get_logger().info(
+                    f'Rencontre physique : {pair[0]}<->{pair[1]}'
+                )
+                self._met_pairs.add(pair)
 
         for name in names:
             if new_visible[name] != self._visible[name]:
@@ -98,17 +135,25 @@ class BotComm(Node):
             self._per_robot_pubs[name].publish(
                 String(data=json.dumps(graph[name]))
             )
+        self._met_pairs_pub.publish(
+            String(data=json.dumps(sorted(
+                f'{a}<->{b}' for a, b in self._met_pairs
+            )))
+        )
 
         all_pairs = len(names) * (len(names) - 1) // 2
-        seen_pairs = sum(len(peers) for peers in new_visible.values()) // 2
-        meeting = seen_pairs >= (self._meeting_min_pairs or all_pairs)
+        if self._require_all_pairs:
+            meeting = len(self._met_pairs) >= all_pairs
+        else:
+            meeting = self._is_connected()
         if meeting and not self._meeting_published:
             self.get_logger().info(
-                f'MEETING déclenché : {seen_pairs}/{all_pairs} paires vues'
+                f'MEETING déclenché : graphe connexe '
+                f'({len(self._met_pairs)} paires rencontrées)'
             )
             self._meeting_published = True
         elif not meeting and self._meeting_published:
-            self.get_logger().info('MEETING annulé (visibilité perdue)')
+            self.get_logger().info('MEETING annulé')
             self._meeting_published = False
         self._meeting_pub.publish(Bool(data=meeting))
 

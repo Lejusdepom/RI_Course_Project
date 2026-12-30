@@ -45,6 +45,7 @@ class PlanarViewer(Node):
         self._visible: dict[str, set[str]] = {
             name: set() for name in self.robot_names
         }
+        self._met_pairs: set[str] = set()
         self._meeting = False
 
         scan_qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -68,6 +69,9 @@ class PlanarViewer(Node):
             )
         self.create_subscription(
             String, '/fleet/visibility', self._on_visibility, 10
+        )
+        self.create_subscription(
+            String, '/fleet/met_pairs', self._on_met_pairs, 10
         )
         self.create_subscription(Bool, '/fleet/meeting', self._on_meeting, 10)
 
@@ -120,6 +124,13 @@ class PlanarViewer(Node):
             name: set(graph.get(name, [])) for name in self.robot_names
         }
 
+    def _on_met_pairs(self, msg: String) -> None:
+        try:
+            pairs = json.loads(msg.data)
+        except Exception:
+            return
+        self._met_pairs = set(pairs)
+
     def _on_meeting(self, msg: Bool) -> None:
         self._meeting = bool(msg.data)
 
@@ -157,6 +168,10 @@ class PlanarViewer(Node):
             0.02, 0.98, '', transform=self._axes.transAxes,
             color='#ffcc00', fontsize=11, va='top', zorder=10,
         )
+        self._met_text = self._axes.text(
+            0.02, 0.93, '', transform=self._axes.transAxes,
+            color='#66ff99', fontsize=9, va='top', zorder=10,
+        )
 
         colormap = plt.get_cmap('tab10')
         self._scan_lines = {}
@@ -164,6 +179,7 @@ class PlanarViewer(Node):
         self._heading_lines = {}
         self._labels = {}
         self._visibility_lines = {}
+        self._met_lines = {}
         for index, name in enumerate(self.robot_names):
             color = colormap(index % 10)
             self._scan_lines[name], = self._axes.plot(
@@ -202,6 +218,11 @@ class PlanarViewer(Node):
                     color='#66ff99', alpha=0.7, zorder=2,
                 )
                 self._visibility_lines[(first, second)] = line
+                met_line, = self._axes.plot(
+                    [], [], linestyle='-', linewidth=2.5,
+                    color='#ffcc00', alpha=0.9, zorder=2,
+                )
+                self._met_lines[(first, second)] = met_line
 
         self._axes.legend(
             loc='upper right',
@@ -262,7 +283,20 @@ class PlanarViewer(Node):
             else:
                 line.set_data([], [])
 
+        for (first, second), line in self._met_lines.items():
+            p1 = self._odom_states.get(first)
+            p2 = self._odom_states.get(second)
+            pair_label = f'{min(first, second)}<->{max(first, second)}'
+            if p1 is None or p2 is None or pair_label not in self._met_pairs:
+                line.set_data([], [])
+                continue
+            line.set_data([p1[0], p2[0]], [p1[1], p2[1]])
+
         self._meeting_text.set_text('MEETING ✔' if self._meeting else '')
+        self._met_text.set_text(
+            'Rencontrés: ' + ', '.join(sorted(self._met_pairs))
+            if self._met_pairs else ''
+        )
 
         try:
             self._figure.canvas.draw_idle()

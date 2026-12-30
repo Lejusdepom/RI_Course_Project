@@ -182,6 +182,19 @@ def launch_setup(context, *args, **kwargs):
         LaunchConfiguration('debug_control').perform(context).lower() == 'true'
     )
     with_rviz = LaunchConfiguration('rviz').perform(context).lower() == 'true'
+    visibility_distance = float(
+        LaunchConfiguration('visibility_distance').perform(context)
+    )
+    met_distance = float(
+        LaunchConfiguration('met_distance').perform(context)
+    )
+    met_cooldown = float(
+        LaunchConfiguration('met_cooldown').perform(context)
+    )
+    require_all_pairs = (
+        LaunchConfiguration('require_all_pairs').perform(context).strip().lower()
+        in ('true', '1', 'yes')
+    )
     slam_params_file = os.path.join(
         get_package_share_directory('ri_course_project'),
         'config',
@@ -228,6 +241,8 @@ def launch_setup(context, *args, **kwargs):
             'world_name': 'collaborative_slam',
             'remove_collided': visualization == '3d',
             'process_period': 1.0,
+            'met_distance': met_distance,
+            'met_cooldown': met_cooldown,
         }],
         output='screen',
     )
@@ -239,7 +254,9 @@ def launch_setup(context, *args, **kwargs):
         parameters=[{
             'use_sim_time': True,
             'robot_names': list(robot_names),
-            'visibility_distance': 2.5,
+            'visibility_distance': visibility_distance,
+            'met_distance': met_distance,
+            'require_all_pairs': require_all_pairs,
         }],
         output='screen',
     )
@@ -281,6 +298,7 @@ def launch_setup(context, *args, **kwargs):
             LaunchConfiguration('max_speed').perform(context).strip().lower()
             in ('true', '1', 'yes')
         )
+        substeps = int(LaunchConfiguration('substeps').perform(context))
 
         planar_simulator = Node(
             package='ri_course_project',
@@ -290,6 +308,7 @@ def launch_setup(context, *args, **kwargs):
                 'world_file': str(world),
                 'time_scale': time_scale,
                 'max_speed': max_speed,
+                'substeps': substeps,
                 'spawn_positions': [
                     coordinate for pose in spawn_poses for coordinate in pose
                 ],
@@ -551,8 +570,16 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'time_scale',
-            default_value='1.0',
+            default_value='5.0',
             description='Simulation speed multiplier for the 2D backend',
+        ),
+        DeclareLaunchArgument(
+            'substeps',
+            default_value='1',
+            description=(
+                'Physics substeps per tick in 2D; increase with time_scale '
+                'to keep integration stable'
+            ),
         ),
         DeclareLaunchArgument(
             'show_2d_viewer',
@@ -565,6 +592,32 @@ def generate_launch_description():
             description=(
                 'Run the 2D simulation as fast as the CPU allows '
                 '(ignores time_scale)'
+            ),
+        ),
+        DeclareLaunchArgument(
+            'visibility_distance',
+            default_value='2.5',
+            description='Distance under which two robots see each other',
+        ),
+        DeclareLaunchArgument(
+            'met_distance',
+            default_value='0.9',
+            description='Distance under which a rendezvous is considered met',
+        ),
+        DeclareLaunchArgument(
+            'met_cooldown',
+            default_value='5.0',
+            description=(
+                'Seconds during which collision arbitration is disabled '
+                'after a pair has met, so they can separate'
+            ),
+        ),
+        DeclareLaunchArgument(
+            'require_all_pairs',
+            default_value='false',
+            description=(
+                'If true, every pair must have met directly for MEETING; '
+                'if false (default), a connected meeting graph is enough'
             ),
         ),
         OpaqueFunction(function=launch_setup),
