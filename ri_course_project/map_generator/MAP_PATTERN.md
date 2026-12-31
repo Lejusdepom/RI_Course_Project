@@ -20,8 +20,14 @@ The launch file requests `test.png`. If it is missing, the generator uses
 
 Seeded runs store the original WFC pixels in `WaveFunctionCollapse/generated_maps/`.
 For example, `maze_42_16x13_p3_f0_r0.png` uses seed 42, a 16 by 13 grid,
-pattern size 3, and no flips or rotations. Changing physical world dimensions
-reuses the PNG and rebuilds the SDF. Pass `seed=None` to `generate_world`
+pattern size 3, and no flips or rotations. Before saving, the generator connects
+enclosed areas by opening walls. It checks existing PNGs on load too.
+Only side-adjacent cells connect. The clearance diameter is twice
+`SPAWN_CLEARANCE_RADIUS` (currently 0.30 m).
+
+Changing physical world dimensions reuses the PNG if the required clearance
+in cells stays the same. When a single cell is too narrow, a suffix such as
+`_door2x2` records the required width and height in cells. Pass `seed=None` to `generate_world`
 to skip both reading and writing the cache.
 
 If you edit an input image without renaming it, delete its cached PNGs to

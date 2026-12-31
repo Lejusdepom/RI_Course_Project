@@ -1,3 +1,4 @@
+import math
 import xml.etree.ElementTree as ET
 import numpy as np
 import cv2 as cv
@@ -9,10 +10,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from WaveFunctionCollapse.src.main import wave_function_collapse
 
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from ri_course_project.map_generator.passages import open_passages
+from ri_course_project.robot_interface import SPAWN_CLEARANCE_RADIUS
+
 WFC_DIR = Path(__file__).resolve().parent / "WaveFunctionCollapse"
 WORLD_WIDTH = 12.0
 WORLD_HEIGHT = 10.0
 WALL_HEIGHT = 1.5
+OBSTACLE_HEIGHT = 0.25  # Both robots scan at 0.171 m above the base.
 WALL_THICKNESS = 0.3
 GRID_WIDTH = 16
 GRID_HEIGHT = 13
@@ -39,8 +47,12 @@ def _add_box_model(
     ET.SubElement(model, 'static').text = 'true'
     ET.SubElement(model, 'pose').text = f'{x} {y} 0 0 0 0'
 
-    link = ET.SubElement(model, 'link', {'name': 'link'})
-    ET.SubElement(link, 'pose').text = f'0 0 {height / 2} 0 0 0'
+    _add_box_link(model, 'link', 0, 0, width, depth, height, color)
+
+
+def _add_box_link(model, name, x, y, width, depth, height, color):
+    link = ET.SubElement(model, 'link', {'name': name})
+    ET.SubElement(link, 'pose').text = f'{x} {y} {height / 2} 0 0 0'
 
     for geometry_name in ('collision', 'visual'):
         geometry_element = ET.SubElement(
@@ -58,19 +70,42 @@ def _add_box_model(
             ET.SubElement(material, 'diffuse').text = ' '.join(map(str, color))
 
 
+def _component_rectangles(binary):
+    """Group equal horizontal runs in adjacent rows into (x, y, width, height)."""
+    count, labels = cv.connectedComponents(binary, connectivity=4)
+    components = [[] for _ in range(count)]
+    active = {}
+    # An empty final row closes any runs reaching the bottom edge.
+    for y, row in enumerate(np.pad(binary, ((0, 1), (0, 0)))):
+        # Each pair of transitions bounds a solid run, including at the edges.
+        edges = np.flatnonzero(np.diff(row, prepend=0, append=0))
+        current = {}
+        for left, right in edges.reshape(-1, 2):
+            span = (int(left), int(right))
+            current[span] = active.pop(span, y)
+        for (left, right), top in active.items():
+            components[labels[top, left]].append((left, top, right - left, y - top))
+        active = current
+
+    return components[1:]  # Label zero is free space.
+
+
 def _load_or_generate_image(
-    name, seed, width, height, pattern_size, flip, rotate, render_iterations
+    name, seed, width, height, pattern_size, flip, rotate, render_iterations, footprint
 ):
     input_path = WFC_DIR / "input" / f"{name}.png"
     # Older launch files still request the original name of maze.png.
     if name == "test" and not input_path.exists():
         input_path = input_path.with_name("maze.png")
 
+    pixels = None
     cache_path = None
     if seed is not None:
+        # A finer grid can require wider doors for the same robot.
+        suffix = "" if footprint == (1, 1) else f"_door{footprint[1]}x{footprint[0]}"
         cache_path = WFC_DIR / "generated_maps" / (
             f"{input_path.stem}_{seed}_{width}x{height}"
-            f"_p{pattern_size}_f{int(flip)}_r{int(rotate)}.png"
+            f"_p{pattern_size}_f{int(flip)}_r{int(rotate)}{suffix}.png"
         )
         if cache_path.is_file():
             try:
@@ -78,22 +113,24 @@ def _load_or_generate_image(
                     if saved.size == (width, height):
                         pixels = np.array(saved.convert("RGB"))
                         print(f"[MAP] Loaded {cache_path.name}")
-                        return pixels
             except OSError:
                 print(f"[MAP] Cannot read {cache_path.name}, regenerating")
 
-    np.random.seed(seed)
-    pixels = wave_function_collapse(
-        str(input_path), pattern_size, height, width, flip, rotate, render_iterations
-    )
-    if pixels is None:
-        raise RuntimeError("WFC failed to generate a map")
+    cached = pixels is not None
+    if not cached:
+        np.random.seed(seed)
+        pixels = wave_function_collapse(
+            str(input_path), pattern_size, height, width, flip, rotate, render_iterations
+        )
+        if pixels is None:
+            raise RuntimeError("WFC failed to generate a map")
 
-    if cache_path is not None:
+    repaired = open_passages(pixels, footprint)
+    if cache_path is not None and (not cached or repaired is not pixels):
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        Image.fromarray(pixels).save(cache_path)
+        Image.fromarray(repaired).save(cache_path)
         print(f"[MAP] Saved {cache_path.name}")
-    return pixels
+    return repaired
 
 
 def generate_world(
@@ -109,16 +146,23 @@ def generate_world(
     world_height=WORLD_HEIGHT,
 ) -> str:
 
+    diameter = 2 * SPAWN_CLEARANCE_RADIUS
+    inner_width = world_width - 2 * WALL_THICKNESS
+    inner_height = world_height - 2 * WALL_THICKNESS
+    if min(inner_width, inner_height) < diameter:
+        raise ValueError("World interior is too small for the robot")
+    footprint = (
+        math.ceil(diameter * out_height / inner_height),
+        math.ceil(diameter * out_width / inner_width),
+    )
     image = _load_or_generate_image(
-        image, seed, out_width, out_height, pattern_size, flip, rotate, render_iterations
+        image, seed, out_width, out_height, pattern_size, flip, rotate, render_iterations,
+        footprint,
     )
 
     # Extract obstacle coordinates
     gray = cv.cvtColor(image, cv.COLOR_RGB2GRAY)
     _, binary = cv.threshold(gray, 127, 1, cv.THRESH_BINARY_INV)
-
-    ys, xs = np.where(binary == 1)
-    coordinates = list(zip(xs, ys))
 
     # Create SDF document
     root = ET.Element('sdf', {'version': '1.9'})
@@ -229,21 +273,16 @@ def generate_world(
     dx = (world_width - 2 * WALL_THICKNESS) / pixel_width
     dy = (world_height - 2 * WALL_THICKNESS) / pixel_height
 
-    for index, (x, y) in enumerate(coordinates):
-
-        world_x = -half_width + WALL_THICKNESS + (x + 0.5) * dx
-        world_y = half_height - WALL_THICKNESS - (y + 0.5) * dy
-
-        _add_box_model(
-            world,
-            f'obstacle_{index:03d}',
-            world_x,
-            world_y,
-            dx,
-            dy,
-            1.0,
-            (0.45, 0.45, 0.5, 1)
-        )
+    for index, rectangles in enumerate(_component_rectangles(binary)):
+        model = ET.SubElement(world, 'model', {'name': f'obstacle_{index:03d}'})
+        ET.SubElement(model, 'static').text = 'true'
+        for part, (x, y, width, height) in enumerate(rectangles):
+            world_x = -half_width + WALL_THICKNESS + (x + width / 2) * dx
+            world_y = half_height - WALL_THICKNESS - (y + height / 2) * dy
+            _add_box_link(
+                model, f'part_{part}', world_x, world_y, width * dx, height * dy,
+                OBSTACLE_HEIGHT, (0.45, 0.45, 0.5, 1),
+            )
 
     # Return formatted SDF
     ET.indent(root, space='  ')

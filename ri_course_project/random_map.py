@@ -3,6 +3,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
 from ri_course_project.map_generator.creat_map import (
+    OBSTACLE_HEIGHT,
     SPAWN_POSES,
     WALL_HEIGHT,
     WALL_THICKNESS,
@@ -167,7 +168,7 @@ def generate_world(seed: int, obstacle_count: int = 18) -> str:
             obstacle.y,
             obstacle.width,
             obstacle.depth,
-            1.0,
+            OBSTACLE_HEIGHT,
             (0.45, 0.45, 0.5, 1),
         )
 
