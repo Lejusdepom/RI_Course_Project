@@ -1,5 +1,6 @@
 import math
 import os
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
@@ -16,7 +17,7 @@ from launch.conditions import IfCondition
 from launch.events import matches_action
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.logging import get_logger
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import IfElseSubstitution, LaunchConfiguration
 from launch_ros.actions import LifecycleNode, Node
 from launch_ros.event_handlers import OnStateTransition
 from launch_ros.events.lifecycle import ChangeState
@@ -316,13 +317,29 @@ def launch_setup(context, *args, **kwargs):
             'render_engine:=ogre crashes on WSLg; ignoring it and using the default'
         )
         render_engine = ''
-    turtlebot_share = get_package_share_directory('turtlebot3_gazebo')
     ros_gz_share = get_package_share_directory('ros_gz_sim')
-
-    models = os.path.join(turtlebot_share, 'models')
-    source_robot_model = Path(
-        models, 'turtlebot3_burger', 'model.sdf'
-    )
+    custom_path = LaunchConfiguration('custom_robot_path').perform(context)
+    plugin_actions = []
+    if custom_path:
+        directory = Path(custom_path).expanduser().resolve()
+        models = str(directory)
+        source_robot_model = directory / 'model.sdf'
+        plugin = directory / 'build' / 'libcustom_cpu_lidar.so'
+        if not plugin.is_file():
+            raise FileNotFoundError(f'Build custom_robot first. Missing {plugin}')
+        # Gazebo requires the literal gz prefix for the custom LiDAR.
+        ET.register_namespace('gz', 'http://gazebosim.org/schemas')
+        plugin_actions.append(SetEnvironmentVariable(
+            name='GZ_SIM_SYSTEM_PLUGIN_PATH',
+            value=os.pathsep.join([
+                str(plugin.parent),
+                os.environ.get('GZ_SIM_SYSTEM_PLUGIN_PATH', ''),
+            ]).rstrip(os.pathsep),
+        ))
+    else:
+        turtlebot_share = get_package_share_directory('turtlebot3_gazebo')
+        models = os.path.join(turtlebot_share, 'models')
+        source_robot_model = Path(models, 'turtlebot3_burger', 'model.sdf')
     model_sdf = source_robot_model.read_text(encoding='utf-8')
     sensor_poses = sensor_frame_poses(model_sdf)
     robot_models_directory = Path.home() / '.ros' / 'ri_course_project' / 'models'
@@ -438,6 +455,7 @@ def launch_setup(context, *args, **kwargs):
                 os.environ.get('GZ_SIM_RESOURCE_PATH', ''),
             ]).rstrip(os.pathsep),
         ),
+        *plugin_actions,
         gazebo,
         *robots,
         *bridges,
@@ -451,7 +469,19 @@ def launch_setup(context, *args, **kwargs):
 
 
 def generate_launch_description():
+    mac = LaunchConfiguration('mac')
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'mac', default_value='false', choices=['true', 'false'],
+            description='Use the custom CPU LiDAR robot and Ogre in Gazebo',
+        ),
+        DeclareLaunchArgument(
+            'custom_robot_path',
+            default_value=IfElseSubstitution(
+                mac, str(Path(__file__).resolve().parents[1] / 'custom_robot'), ''
+            ),
+            description='Custom robot directory for Gazebo (empty uses TurtleBot3)',
+        ),
         DeclareLaunchArgument(
             'seed',
             default_value='42',
@@ -535,7 +565,7 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'render_engine',
-            default_value='',
+            default_value=IfElseSubstitution(mac, 'ogre', ''),
             description='Gazebo render engine, e.g. ogre on macOS (empty uses the default)',
         ),
         DeclareLaunchArgument(
