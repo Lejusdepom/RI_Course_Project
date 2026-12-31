@@ -3,11 +3,13 @@ import numpy as np
 import cv2 as cv
 import sys
 from pathlib import Path
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from WaveFunctionCollapse.src.main import wave_function_collapse
 
+WFC_DIR = Path(__file__).resolve().parent / "WaveFunctionCollapse"
 WORLD_WIDTH = 12.0
 WORLD_HEIGHT = 10.0
 WALL_HEIGHT = 1.5
@@ -56,6 +58,44 @@ def _add_box_model(
             ET.SubElement(material, 'diffuse').text = ' '.join(map(str, color))
 
 
+def _load_or_generate_image(
+    name, seed, width, height, pattern_size, flip, rotate, render_iterations
+):
+    input_path = WFC_DIR / "input" / f"{name}.png"
+    # Older launch files still request the original name of maze.png.
+    if name == "test" and not input_path.exists():
+        input_path = input_path.with_name("maze.png")
+
+    cache_path = None
+    if seed is not None:
+        cache_path = WFC_DIR / "generated_maps" / (
+            f"{input_path.stem}_{seed}_{width}x{height}"
+            f"_p{pattern_size}_f{int(flip)}_r{int(rotate)}.png"
+        )
+        if cache_path.is_file():
+            try:
+                with Image.open(cache_path) as saved:
+                    if saved.size == (width, height):
+                        pixels = np.array(saved.convert("RGB"))
+                        print(f"[MAP] Loaded {cache_path.name}")
+                        return pixels
+            except OSError:
+                print(f"[MAP] Cannot read {cache_path.name}, regenerating")
+
+    np.random.seed(seed)
+    pixels = wave_function_collapse(
+        str(input_path), pattern_size, height, width, flip, rotate, render_iterations
+    )
+    if pixels is None:
+        raise RuntimeError("WFC failed to generate a map")
+
+    if cache_path is not None:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(pixels).save(cache_path)
+        print(f"[MAP] Saved {cache_path.name}")
+    return pixels
+
+
 def generate_world(
     image,
     pattern_size=3,
@@ -69,23 +109,9 @@ def generate_world(
     world_height=WORLD_HEIGHT,
 ) -> str:
 
-    # Generate WFC image
-    input_path = str(
-    Path(__file__).resolve().parent
-    / "WaveFunctionCollapse"
-    / "input"
-    / f"{image}.png"
-)
-
-    np.random.seed(seed)
-
-    image = wave_function_collapse(
-        input_path, pattern_size, out_height, out_width,
-        flip, rotate, render_iterations
+    image = _load_or_generate_image(
+        image, seed, out_width, out_height, pattern_size, flip, rotate, render_iterations
     )
-
-    if image is None:
-        raise RuntimeError("WFC failed to generate a map")
 
     # Extract obstacle coordinates
     gray = cv.cvtColor(image, cv.COLOR_RGB2GRAY)
@@ -231,7 +257,7 @@ def generate_world(
 
 if __name__ == "__main__":
 
-    sdf = generate_world("test", seed=42)
+    sdf = generate_world("maze", seed=42)
 
     with open("generated_world.sdf", "w") as file:
         file.write(sdf)

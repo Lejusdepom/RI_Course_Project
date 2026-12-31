@@ -15,7 +15,14 @@ You can create a small pixel-art pattern for the map generator using:
 
    `ri_course_project/map_generator/WaveFunctionCollapse/input/`
 
-The current pattern is called `test.png`. If you use another filename, update
-the image name in `map_generator/creat_map.py` or in the launch file.
+The launch file requests `test.png`. If it is missing, the generator uses
+`maze.png`.
 
-After saving a new pattern, rebuild and start the simulation again.
+Seeded runs store the original WFC pixels in `WaveFunctionCollapse/generated_maps/`.
+For example, `maze_42_16x13_p3_f0_r0.png` uses seed 42, a 16 by 13 grid,
+pattern size 3, and no flips or rotations. Changing physical world dimensions
+reuses the PNG and rebuilds the SDF. Pass `seed=None` to `generate_world`
+to skip both reading and writing the cache.
+
+If you edit an input image without renaming it, delete its cached PNGs to
+regenerate them on the next run.

@@ -89,7 +89,9 @@ def configure_robot_model(model_sdf: str, robot_name: str) -> str:
             frame_id = ET.SubElement(sensor, 'gz_frame_id')
         frame_id.text = robot_frame(robot_name, frame_name)
 
-        if sensor_name == 'hls_lfcd_lds':
+        # Keep the CPU LiDAR rate configured in custom_robot/model.sdf.
+        gz_type = sensor.get('{http://gazebosim.org/schemas}type')
+        if sensor_name == 'hls_lfcd_lds' and gz_type != 'cpu_lidar':
             # The stock model scans at 5 Hz. When a robot turns at up to
             # 0.5 rad/s that leaves ~0.1 rad between scans, which is enough
             # for slam_toolbox to smear/duplicate walls. 10 Hz halves the
