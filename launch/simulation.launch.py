@@ -27,6 +27,7 @@ from ri_course_project.map_generator.creat_map import (
     GRID_HEIGHT,
     GRID_WIDTH,
     SPAWN_POSES,
+    WFC_DIR,
     generate_world,
 )
 from ri_course_project.planar_world import find_spawn_positions, load_world_file
@@ -46,6 +47,7 @@ from ri_course_project.robot_model import configure_robot_model, sensor_frame_po
 def _write_world(
     seed: int,
     *,
+    map_input: str = 'maze',
     world_width: float = 12.0,
     world_height: float = 10.0,
     grid_width: int = GRID_WIDTH,
@@ -53,8 +55,16 @@ def _write_world(
     real_time_factor: float = 1.0,
 ) -> Path:
     """Generate the shared SDF world file used by both 3D and 2D backends."""
+    map_input = map_input.strip().removesuffix('.png')
+    input_dir = WFC_DIR / 'input'
+    if not map_input or Path(map_input).name != map_input or not (
+        input_dir / f'{map_input}.png'
+    ).is_file():
+        available = ', '.join(sorted(p.stem for p in input_dir.glob('*.png')))
+        raise ValueError(f'Invalid map_input {map_input!r}. Available maps: {available}')
+
     world_xml = generate_world(
-        'test',
+        map_input,
         seed=seed,
         out_width=grid_width,
         out_height=grid_height,
@@ -144,6 +154,7 @@ def launch_setup(context, *args, **kwargs):
     )
     world = _write_world(
         seed,
+        map_input=LaunchConfiguration('map_input').perform(context),
         world_width=world_width,
         world_height=world_height,
         grid_width=grid_width,
@@ -481,6 +492,11 @@ def generate_launch_description():
                 mac, str(Path(__file__).resolve().parents[1] / 'custom_robot'), ''
             ),
             description='Custom robot directory for Gazebo (empty uses TurtleBot3)',
+        ),
+        DeclareLaunchArgument(
+            'map_input',
+            default_value='maze',
+            description='Pattern in WaveFunctionCollapse/input, with or without .png',
         ),
         DeclareLaunchArgument(
             'seed',

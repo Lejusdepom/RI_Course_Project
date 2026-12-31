@@ -15,8 +15,14 @@ You can create a small pixel-art pattern for the map generator using:
 
    `ri_course_project/map_generator/WaveFunctionCollapse/input/`
 
-The launch file requests `test.png`. If it is missing, the generator uses
-`maze.png`.
+Both 2D and 3D use `maze.png` by default. To use a different input, save
+it in the input directory above. For example, after adding `office.png`, run
+
+```bash
+ros2 launch ri_course_project simulation.launch.py map_input:=office seed:=42
+```
+
+You can also write `map_input:=office.png`.
 
 Seeded runs store the original WFC pixels in `WaveFunctionCollapse/generated_maps/`.
 For example, `maze_42_16x13_p3_f0_r0.png` uses seed 42, a 16 by 13 grid,
